@@ -50,7 +50,8 @@ Canary secrets appear in no log, export or plain database column. A 5 GB upload 
 **Exit:** a 5 GB response is received, stored, scrolled and exported with bounded memory. Malicious HTML samples cannot run scripts or
 reach the application.
 
-Measured so far: 300 MB received and 2 GB sent, each with about 50 MB of peak memory. The 5 GB runs belong to phase 8.
+Measured with `examples/measure.rs` on a desktop computer: 5 GB received and stored in 61 s, saved to a file in 11 s and sent from disk in
+6 s, with a peak of 23 MB of memory. Every part of the body is shown in less than 5 ms, and the 2.6 GB database opens in 35 ms.
 
 ## Phase 5 – Repository format (implemented)
 
@@ -85,10 +86,10 @@ through GitHub, including interruption during upload.
 
 ## Phase 8 – Quality and release
 
-- Performance measurements, accessibility review, security review, dependency and license audit
-- User documentation
+- Performance measurements, dependency and license audit (`cargo deny` in CI), [user guide](../user-guide.md), [security](../../SECURITY.md)
+- Accessibility: checked with axe in both themes; a test with real screen readers is still to be done
 - Windows installer and portable build, then Linux and macOS packages
-- Release automation with GitHub Actions, checksums, and code signing if decided
+- Release automation with GitHub Actions and checksums; a tag creates a draft release. Code signing if decided
 
 **Exit:** a clean Windows machine can install, use and remove the app. The portable build writes nothing outside its folder, except for
 secrets in the OS credential store.

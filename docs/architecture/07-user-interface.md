@@ -68,7 +68,8 @@ raw text always work.
 **Conflict.** Mine and theirs side by side for every field that differs, with the previous value where both sides changed it. The four choices of [05](05-synchronization.md) are buttons
 with a sentence describing the result.
 
-**First start.** An empty project with a sample request and a hint for `CTRL+Enter`. No sign-up, no tour.
+**First start.** The empty window offers the next step: create a project, then a collection, then a request. No sign-up, no tour, no sample
+data to delete.
 
 ## 7.5 Undo
 

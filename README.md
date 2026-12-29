@@ -31,6 +31,11 @@ data format.
 
 Built with Rust, Tauri 2, React 19, TypeScript and SQLite.
 
+## Documentation
+
+- [User guide](docs/user-guide.md)
+- [Security](SECURITY.md)
+
 ## Architecture
 
 1. [Analysis, risks and decisions](docs/architecture/01-analysis-and-decisions.md) – start here
