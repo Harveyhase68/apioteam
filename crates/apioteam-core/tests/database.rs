@@ -42,7 +42,8 @@ async fn project_names(db: &Database) -> Vec<String> {
 async fn crash_helper() {
     let Ok(path) = std::env::var("APIOTEAM_CRASH_DB") else { return };
     let db = Database::open(Path::new(&path), IfMissing::Create).unwrap();
-    for n in 0.. {
+    // Ends by being killed; the limit only stops a forgotten process.
+    for n in 0..1_000_000 {
         let name = format!("{n}-{}", "x".repeat(20_000));
         add_project(&db, name).await.unwrap();
         println!("confirmed {n}");
