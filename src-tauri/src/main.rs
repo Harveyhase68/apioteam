@@ -35,6 +35,14 @@ fn main() {
             commands::get_open_tabs,
             commands::set_open_tabs,
             commands::flush_database,
+            commands::default_headers,
+            commands::send_request,
+            commands::cancel_request,
+            commands::response_history,
+            commands::view_response,
+            commands::save_response_body,
+            commands::delete_response,
+            commands::clear_history,
         ])
         .setup(|app| {
             let folders = folders::choose(app.handle())?;

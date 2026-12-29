@@ -1,6 +1,7 @@
 //! The running application: opens, moves and closes the database.
 
 use crate::db::{Database, IfMissing, location, location::Paths, remove_files};
+use crate::http::Http;
 use crate::library;
 use crate::preferences::Preferences;
 use crate::{Error, Result};
@@ -33,13 +34,14 @@ pub struct MovedDatabase {
 }
 
 pub struct App {
+    pub(crate) http: Http,
     paths: Paths,
     database: RwLock<Option<Database>>,
 }
 
 impl App {
     pub fn new(paths: Paths) -> Arc<Self> {
-        Arc::new(Self { paths, database: RwLock::new(None) })
+        Arc::new(Self { http: Http::default(), paths, database: RwLock::new(None) })
     }
 
     /// Opens the remembered database, or creates one on the first start.
@@ -58,6 +60,7 @@ impl App {
 
     /// Switches to another existing database file.
     pub async fn open_other(&self, path: PathBuf) -> Result<DatabaseInfo> {
+        self.http.cancel_all();
         let mut slot = self.database.write().await;
         if slot.as_ref().is_some_and(|current| same_file(current.path(), &path)) {
             return Err(Error::DatabaseInUse(path));
@@ -67,6 +70,7 @@ impl App {
 
     /// Creates an empty database next to whatever is there already.
     pub async fn create_new(&self) -> Result<DatabaseInfo> {
+        self.http.cancel_all();
         let mut slot = self.database.write().await;
         let first = self.paths.default_database();
         let path = std::iter::once(first)
@@ -83,6 +87,7 @@ impl App {
             return Err(Error::NetworkLocation(target));
         }
         // Waits for running operations and holds back new ones.
+        self.http.cancel_all();
         let mut slot = self.database.write().await;
         let current = slot.as_ref().ok_or(Error::DatabaseClosed)?;
         let old_path = current.path().display().to_string();
@@ -99,6 +104,7 @@ impl App {
 
     /// Finishes pending writes and closes the database.
     pub async fn close(&self) {
+        self.http.cancel_all();
         let database = self.database.write().await.take();
         let _ = tokio::task::spawn_blocking(move || drop(database)).await;
     }
@@ -134,6 +140,11 @@ impl App {
 
     pub async fn set_preferences(&self, preferences: Preferences) -> Result<()> {
         self.database().await?.set_setting(PREFERENCES, &preferences).await
+    }
+
+    /// Stops sending. What has arrived is kept.
+    pub fn cancel_request(&self, id: Uuid) {
+        self.http.cancel(id);
     }
 
     /// Opens a database and only then replaces the current one.

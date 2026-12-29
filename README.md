@@ -3,21 +3,23 @@
 A local-first desktop application for developing and testing HTTP APIs. No account, no mandatory cloud, no proprietary
 data format.
 
-> **Status: early development.** Projects, collections and requests can be created, edited and organized. Requests cannot
-> be sent yet, and there is no download.
+> **Status: early development.** Requests can be organized, edited and sent. Variables, authentication
+> helpers and synchronization are still missing, and there is no download.
 
 ## Available
 
 - Projects, collections and requests in a local SQLite database
 - Editing of method, URL, query and headers; drafts survive a crash and become permanent only when you save
 - Tree with search, sorting and drag and drop; tabs; undo and redo; trash
+- Sending over HTTP/1.1 and HTTP/2 with redirects, decompression, cancellation and visible default headers
+- Response history without a size limit
 - Configurable keyboard shortcuts, light and dark theme
 
 ## Planned
 
 - Variables at project and collection level, without environments
 - Complete HTTP client with common authentication methods and large file support
-- Response history with JSON, XML, HTML, image and HEX views
+- Response views for JSON, XML, HTML, image and HEX views
 - A documented JSON format for export, backup and synchronization
 - Optional sync through a folder, NAS, GitHub, GitLab, OneDrive, Dropbox, Google Drive or iCloud Drive
 

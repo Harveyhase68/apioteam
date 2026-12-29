@@ -39,6 +39,8 @@ interface LibraryState {
 
   /** Writes all pending drafts. */
   flushDrafts: () => Promise<void>;
+  /** Writes the pending draft of one request. */
+  flushDraft: (id: string) => Promise<void>;
   load: () => Promise<void>;
   select: (id: string | null) => void;
   setRenaming: (id: string | null) => void;
@@ -46,6 +48,7 @@ interface LibraryState {
   undoAction: () => Promise<void>;
   redoAction: () => Promise<void>;
   createItem: (kind: ObjectKind) => Promise<void>;
+  copyItem: (id: string) => Promise<void>;
   deleteItem: (id: string) => Promise<void>;
   forgetActions: () => void;
 
@@ -214,6 +217,7 @@ export const useLibrary = create<LibraryState>()((set, get) => {
     closePrompt: null,
 
     flushDrafts: flushAll,
+    flushDraft: flush,
     load: async () => {
       const [nodes, open] = await Promise.all([api.loadTree(), api.getOpenTabs()]);
       touched = new Set();
@@ -279,6 +283,13 @@ export const useLibrary = create<LibraryState>()((set, get) => {
       const applied = await get().run({ type: "create", kind, parent: parent?.id ?? null, name });
       if (!applied) return;
       if (kind === "request") await get().openTab(applied.id);
+      set({ selected: applied.id, renaming: applied.id });
+    },
+    copyItem: async (id) => {
+      const applied = await get().run({ type: "copy", id });
+      if (!applied) return;
+      if (get().nodes.get(applied.id)?.kind === "request") await get().openTab(applied.id);
+      // The name can be typed over right away.
       set({ selected: applied.id, renaming: applied.id });
     },
     deleteItem: async (id) => {

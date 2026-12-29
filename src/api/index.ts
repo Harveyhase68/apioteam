@@ -1,14 +1,17 @@
 /** The only module that talks to the backend. */
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { DatabaseInfo, ErrorInfo, MovedDatabase, Preferences } from "./generated/app";
 import type { Request, RequestContent } from "./generated/domain";
+import type { BodyView, DefaultHeader, HistoryPage, HistoryPosition, ResponseInfo } from "./generated/http";
 import type { Action, Applied, OpenTabs, TrashItem, TreeNode } from "./generated/library";
 
 export type { DatabaseInfo, ErrorInfo, MovedDatabase, Preferences, Theme } from "./generated/app";
 
 export type { Field, ObjectKind, Request, RequestContent, SortMode } from "./generated/domain";
+export type { Auth, Body, HeaderEntry, TextSyntax } from "./generated/domain";
+export type { BodyView, DefaultHeader, HistoryPage, HistoryPosition, ResponseInfo } from "./generated/http";
 export type {
   Action,
   Applied,
@@ -41,6 +44,23 @@ export const listTrash = () => invoke<TrashItem[]>("list_trash");
 export const emptyTrash = () => invoke<void>("empty_trash");
 export const getOpenTabs = () => invoke<OpenTabs>("get_open_tabs");
 export const setOpenTabs = (tabs: OpenTabs) => invoke<void>("set_open_tabs", { tabs });
+
+export const defaultHeaders = (content: RequestContent) =>
+  invoke<DefaultHeader[]>("default_headers", { content });
+export const sendRequest = (id: string, onProgress: (bytes: number) => void) => {
+  const progress = new Channel<number>();
+  progress.onmessage = onProgress;
+  return invoke<ResponseInfo>("send_request", { id, progress });
+};
+export const cancelRequest = (id: string) => invoke<void>("cancel_request", { id });
+export const responseHistory = (request: string, after: HistoryPosition | null) =>
+  invoke<HistoryPage>("response_history", { request, after });
+export const viewResponse = (id: string) => invoke<BodyView>("view_response", { id });
+export const saveResponseBody = (id: string, path: string) =>
+  invoke<void>("save_response_body", { id, path });
+export const deleteResponse = (id: string) => invoke<void>("delete_response", { id });
+export const clearHistory = (request: string) => invoke<void>("clear_history", { request });
+export const chooseFileToSave = (defaultPath: string) => save({ defaultPath });
 
 /** Calls `handler` instead of closing the window. */
 export const onCloseRequested = (handler: () => void) =>

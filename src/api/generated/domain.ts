@@ -117,6 +117,11 @@ export type ProjectIndex = { project_id: string, objects: { [key in string]: Ind
 
 export type ProjectSettings = { sort: SortMode, default_headers: Array<Field>, };
 
+/**
+ * An answer that pointed to another address, which was then requested.
+ */
+export type Redirect = { status: number, from: string, };
+
 export type Request = { 
 /**
  * The project follows from the collection and is not repeated here.
@@ -172,7 +177,11 @@ export type SecretOrText = { secret_ref: string, } | string;
 /**
  * What was actually sent, with secrets redacted.
  */
-export type SentRequest = { method: string, url: string, headers: Array<HeaderEntry>, };
+export type SentRequest = { method: string, 
+/**
+ * The address that answered, after redirects.
+ */
+url: string, headers: Array<HeaderEntry>, redirects?: Array<Redirect>, };
 
 export type SortMode = "newest" | "name" | "manual";
 

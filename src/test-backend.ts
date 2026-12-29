@@ -1,5 +1,5 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import type { Action, Applied, ItemState, RequestContent, TreeNode } from "./api";
+import type { Action, Applied, ItemState, RequestContent, ResponseInfo, TreeNode } from "./api";
 
 type Handler = (args: Record<string, unknown>) => unknown;
 
@@ -33,7 +33,13 @@ export const content = (url = ""): RequestContent => ({
   headers: [],
   auth: { type: "none" } as unknown as RequestContent["auth"],
   body: { type: "none" } as unknown as RequestContent["body"],
-  settings: {} as RequestContent["settings"],
+  settings: {
+    timeout_ms: null,
+    follow_redirects: null,
+    verify_tls: null,
+    literal_body: false,
+    removed_default_headers: [],
+  },
 });
 
 export const node = (
@@ -55,6 +61,23 @@ export const node = (
     states: [],
     ...more,
   }) as TreeNode;
+
+export const response = (id: string, more: Partial<ResponseInfo> = {}): ResponseInfo => ({
+  id,
+  request_id: "list",
+  outcome: "completed",
+  error: null,
+  status: 200,
+  http_version: "HTTP/1.1",
+  sent: { method: "GET", url: "https://list.test/", headers: [{ name: "host", value: "list.test" }] },
+  headers: [{ name: "content-type", value: "application/json" }],
+  content_type: "application/json",
+  wire_size: 7,
+  body_size: 7,
+  timing: { total_us: 84_000, first_byte_us: 80_000 },
+  received_at: 1,
+  ...more,
+});
 
 /**
  * A small library with drafts. The rules themselves are tested in the core;
@@ -78,6 +101,12 @@ export function libraryBackend(nodes: TreeNode[], more: Record<string, Handler> 
     get_preferences: () => ({ theme: "system", layouts: {}, expanded: [], shortcuts: {} }),
     set_preferences: () => null,
     flush_database: () => null,
+    default_headers: () => [
+      { name: "Host", value: "a.test", removable: false, state: "active" },
+      { name: "User-Agent", value: "ApiOTeam", removable: true, state: "active" },
+    ],
+    response_history: () => ({ responses: [], more: false }),
+    view_response: () => ({ kind: "json", text: '{"a":1}', formatted: '{\n  "a": 1\n}', truncated: false }),
     load_tree: () => [...tree.values()],
     get_request: (args) => ({
       id: text(args),
@@ -116,6 +145,12 @@ export function libraryBackend(nodes: TreeNode[], more: Record<string, Handler> 
         const item = { ...old, name: change.name, sort_name: change.name.toLowerCase() };
         tree.set(item.id, item);
         return { id: item.id, updated: [item], removed: [], undo: { ...change, name: old.name } };
+      }
+      if (change.type === "copy") {
+        const source = tree.get(change.id)!;
+        const item = { ...source, id: `created-${actions.length}`, name: `${source.name} - copy` };
+        tree.set(item.id, item);
+        return { id: item.id, updated: [item], removed: [], undo: { type: "delete", id: item.id } };
       }
       if (change.type === "create") {
         const item = node(`created-${actions.length}`, change.kind, change.parent, {

@@ -25,6 +25,14 @@
     "allow-empty-trash",
     "allow-get-open-tabs",
     "allow-set-open-tabs",
-    "allow-flush-database"
+    "allow-flush-database",
+    "allow-default-headers",
+    "allow-send-request",
+    "allow-cancel-request",
+    "allow-response-history",
+    "allow-view-response",
+    "allow-save-response-body",
+    "allow-delete-response",
+    "allow-clear-history"
   ]
 }

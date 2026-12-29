@@ -38,6 +38,11 @@ pub enum Error {
     ParentDeleted(String),
     #[error("The saved request changed while you were editing it. Your draft is kept.")]
     DraftOutdated,
+    /// The request cannot be sent as it is; the text says what to change.
+    #[error("{0}")]
+    InvalidRequest(String),
+    #[error("This request is already being sent.")]
+    AlreadySending,
     #[error("Database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("File error: {0}")]
@@ -66,6 +71,8 @@ impl Error {
             Self::InvalidPlace => "invalid_place",
             Self::ParentDeleted(_) => "parent_deleted",
             Self::DraftOutdated => "draft_outdated",
+            Self::InvalidRequest(_) => "invalid_request",
+            Self::AlreadySending => "already_sending",
             Self::Sqlite(_) => "sqlite",
             Self::Io(_) => "io",
             Self::Json(_) => "json",

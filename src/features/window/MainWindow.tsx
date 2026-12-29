@@ -5,9 +5,11 @@ import { Panels } from "../../components/Panels";
 import { Picker } from "../../components/Picker";
 import { useApp } from "../../state/app";
 import { isSpecial, parentForNew, useLibrary } from "../../state/library";
+import { useResponses } from "../../state/responses";
 import { useShortcuts, type Command } from "../../state/shortcuts";
 import { pathTo } from "../../state/tree";
 import { RequestEditor } from "../request/RequestEditor";
+import { HistoryPanel } from "../response/HistoryPanel";
 import { SettingsTab } from "../settings/SettingsTab";
 import { TabBar } from "../tabs/TabBar";
 import { TrashTab } from "../trash/TrashTab";
@@ -28,6 +30,7 @@ export function MainWindow({ database }: { database: DatabaseInfo }) {
       new_project: () => library.createItem("project"),
       new_collection: () => library.createItem("collection"),
       new_request: () => library.createItem("request"),
+      send: () => active && !isSpecial(active) && useResponses.getState().send(active),
       save: () => active && !isSpecial(active) && library.commit(active),
       next_tab: () => library.stepTab(1),
       previous_tab: () => library.stepTab(-1),
@@ -108,13 +111,22 @@ function Sidebar() {
 }
 
 function WorkArea({ database }: { database: DatabaseInfo }) {
+  const active = useLibrary((state) => state.active);
+  const tabs = <Tabs database={database} />;
+  if (active === null || isSpecial(active)) return tabs;
   return (
     <Panels
       id="work"
       direction="vertical"
       panels={[
-        { id: "editor", size: 72, minSize: 160, content: <Tabs database={database} /> },
-        { id: "history", size: 28, minSize: 72, collapsible: true, content: <History /> },
+        { id: "editor", size: 72, minSize: 200, content: tabs },
+        {
+          id: "history",
+          size: 28,
+          minSize: 72,
+          collapsible: true,
+          content: <HistoryPanel request={active} />,
+        },
       ]}
     />
   );
@@ -167,17 +179,6 @@ function NothingOpen() {
       <Button look="primary" onClick={() => void library.createItem(kind)}>
         New {kind}
       </Button>
-    </section>
-  );
-}
-
-function History() {
-  return (
-    <section aria-label="Response history" className="h-full overflow-auto p-3">
-      <h2 className="font-semibold">History</h2>
-      <p className="mt-1 text-muted">
-        Responses will be listed here. Sending requests is not available in this version yet.
-      </p>
     </section>
   );
 }

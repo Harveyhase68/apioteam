@@ -391,8 +391,20 @@ pub enum Outcome {
 #[ts(export, export_to = "domain.ts")]
 pub struct SentRequest {
     pub method: String,
+    /// The address that answered, after redirects.
     pub url: String,
     pub headers: Vec<HeaderEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<Redirect>>", optional)]
+    pub redirects: Vec<Redirect>,
+}
+
+/// An answer that pointed to another address, which was then requested.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "domain.ts")]
+pub struct Redirect {
+    pub status: u16,
+    pub from: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

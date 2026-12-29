@@ -19,6 +19,14 @@ fn main() {
             "get_open_tabs",
             "set_open_tabs",
             "flush_database",
+            "default_headers",
+            "send_request",
+            "cancel_request",
+            "response_history",
+            "view_response",
+            "save_response_body",
+            "delete_response",
+            "clear_history",
         ]),
     ))
     .expect("the Tauri configuration is invalid");

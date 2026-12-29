@@ -4,6 +4,7 @@ import type { DatabaseInfo, ErrorInfo, Preferences, Theme } from "../api";
 import { useLibrary } from "./library";
 import { inform, reportError } from "./notice";
 import { enqueue } from "./queue";
+import { useResponses } from "./responses";
 
 export type Status =
   { name: "opening" } | { name: "ready"; database: DatabaseInfo } | { name: "failed"; error: ErrorInfo };
@@ -29,6 +30,7 @@ export const useApp = create<AppState>()((set, get) => {
   const load = async (open: () => Promise<DatabaseInfo>) => {
     const database = await open();
     const preferences = await api.getPreferences();
+    useResponses.getState().reset();
     await useLibrary.getState().load();
     set({ status: { name: "ready", database }, preferences });
     if (database.recovered) {

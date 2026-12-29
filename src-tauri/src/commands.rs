@@ -3,11 +3,14 @@
 use apioteam_core::ErrorInfo;
 use apioteam_core::app::{App, DatabaseInfo, MovedDatabase};
 use apioteam_core::domain::{Request, RequestContent};
+use apioteam_core::http::{self, BodyView, DefaultHeader};
 use apioteam_core::library::{self, Action, Applied, OpenTabs, TrashItem, TreeNode};
 use apioteam_core::preferences::Preferences;
+use apioteam_core::responses::{self, HistoryPage, HistoryPosition, ResponseInfo};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
+use tauri::ipc::Channel;
 use uuid::Uuid;
 
 pub type AppState = Arc<App>;
@@ -104,4 +107,55 @@ pub async fn get_open_tabs(app: State<'_, AppState>) -> Result<OpenTabs> {
 #[tauri::command]
 pub async fn set_open_tabs(app: State<'_, AppState>, tabs: OpenTabs) -> Result<()> {
     Ok(app.write(move |db, _| library::set_open_tabs(db, &tabs)).await?)
+}
+
+#[tauri::command]
+pub fn default_headers(content: RequestContent) -> Vec<DefaultHeader> {
+    http::default_headers(&content)
+}
+
+/// `progress` receives the number of body bytes so far.
+#[tauri::command]
+pub async fn send_request(
+    app: State<'_, AppState>,
+    id: Uuid,
+    progress: Channel<u64>,
+) -> Result<ResponseInfo> {
+    let report = move |bytes| drop(progress.send(bytes));
+    Ok(http::send(&app, id, report).await?)
+}
+
+#[tauri::command]
+pub fn cancel_request(app: State<'_, AppState>, id: Uuid) {
+    app.cancel_request(id);
+}
+
+#[tauri::command]
+pub async fn response_history(
+    app: State<'_, AppState>,
+    request: Uuid,
+    after: Option<HistoryPosition>,
+) -> Result<HistoryPage> {
+    Ok(app.read(move |db| responses::history(db, request, after)).await?)
+}
+
+#[tauri::command]
+pub async fn view_response(app: State<'_, AppState>, id: Uuid) -> Result<BodyView> {
+    Ok(app.read(move |db| http::view(db, id)).await?)
+}
+
+/// The user chose `path` in a dialog, which also asked before replacing a file.
+#[tauri::command]
+pub async fn save_response_body(app: State<'_, AppState>, id: Uuid, path: PathBuf) -> Result<()> {
+    Ok(app.read(move |db| responses::save_body(db, id, &path)).await?)
+}
+
+#[tauri::command]
+pub async fn delete_response(app: State<'_, AppState>, id: Uuid) -> Result<()> {
+    Ok(app.write(move |db, _| responses::delete(db, id)).await?)
+}
+
+#[tauri::command]
+pub async fn clear_history(app: State<'_, AppState>, request: Uuid) -> Result<()> {
+    Ok(app.write(move |db, _| responses::clear_history(db, request)).await?)
 }

@@ -62,6 +62,44 @@ pub fn commit(connection: &Connection, client_id: Uuid, id: Uuid) -> Result<Tree
     node(connection, id)
 }
 
+/// Gives a newly created object the content, draft and position of another one.
+pub fn copy_content(
+    connection: &Connection,
+    client_id: Uuid,
+    kind: ObjectKind,
+    source: Uuid,
+    target: Uuid,
+    sort_key: &str,
+) -> Result<()> {
+    let table = table(kind);
+    let ids = (source.to_string(), target.to_string());
+    connection.execute(
+        &format!(
+            "UPDATE {table} SET sort_key = ?3, definition = (SELECT definition FROM {table} WHERE id = ?1)
+             WHERE id = ?2"
+        ),
+        params![ids.0, ids.1, sort_key],
+    )?;
+    if kind != ObjectKind::Request {
+        return commit_structure(connection, client_id, kind, target, |_| {});
+    }
+    // What was never saved stays new in the copy.
+    if committed_request(connection, source)?.meta.revision > 0 {
+        commit(connection, client_id, target)?;
+    }
+    connection.execute(
+        "INSERT INTO draft (object_id, kind, base_revision, definition, updated_at)
+         SELECT ?2, kind, (SELECT revision FROM request WHERE id = ?2), definition, ?3
+         FROM draft WHERE object_id = ?1",
+        params![ids.0, ids.1, to_millis(now())],
+    )?;
+    connection.execute(
+        "UPDATE request SET method = (SELECT method FROM request WHERE id = ?1) WHERE id = ?2",
+        params![ids.0, ids.1],
+    )?;
+    Ok(())
+}
+
 /// Records that a name, position or setting of a committed object changed.
 /// `change` may modify the settings of a container.
 pub fn commit_structure(

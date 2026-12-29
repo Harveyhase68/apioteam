@@ -1,5 +1,5 @@
 use super::order;
-use super::requests::commit_structure;
+use super::requests::{commit_structure, copy_content};
 use super::tree::{TreeNode, node, sort_name};
 use super::{Location, child_kind, locate, locate_existing, parent_column, table, uuid};
 use crate::domain::{ObjectKind, SortMode, now, to_millis};
@@ -39,6 +39,10 @@ pub enum Action {
     SetSort {
         id: Uuid,
         sort: SortMode,
+    },
+    /// Copies an object with everything in it, including drafts, next to the original.
+    Copy {
+        id: Uuid,
     },
     Delete {
         id: Uuid,
@@ -84,6 +88,7 @@ pub fn apply(connection: &Connection, client_id: Uuid, action: Action) -> Result
             context.move_back(id, parent, &sort_key, sort, sort_of)
         }
         Action::SetSort { id, sort } => context.set_sort(id, sort),
+        Action::Copy { id } => context.copy(id),
         Action::Delete { id } => context.delete(id),
         Action::Restore { id } => context.restore(id),
     }
@@ -201,6 +206,70 @@ impl Context<'_> {
             commit_structure(self.connection, self.client_id, container.kind, id, |mode| *mode = sort)?;
         }
         self.applied(id, &changed, Action::SetSort { id, sort: old })
+    }
+
+    fn copy(&self, id: Uuid) -> Result<Applied> {
+        let source = locate_existing(self.connection, id)?;
+        let name = self.name_for_copy(&source)?;
+        let mut changed = Vec::new();
+        let mut sort_key = String::new();
+        if let Some(parent) = source.parent
+            && self.sort_mode(parent)? == SortMode::Manual
+        {
+            changed.extend(self.make_manual(parent, SortMode::Manual, None)?);
+            let siblings = self.children(parent, SortMode::Manual, None)?;
+            let at = siblings.iter().position(|(other, _)| *other == id).ok_or(Error::NotFound)?;
+            let next = siblings.get(at + 1).map(|(_, key)| key.as_str());
+            sort_key = order::between(Some(&siblings[at].1), next);
+        }
+        let copy = self.copy_tree(source.kind, id, source.parent, &name, &sort_key, &mut changed)?;
+        self.applied(copy, &changed, Action::Delete { id: copy })
+    }
+
+    fn copy_tree(
+        &self,
+        kind: ObjectKind,
+        source: Uuid,
+        parent: Option<Uuid>,
+        name: &str,
+        sort_key: &str,
+        changed: &mut Vec<Uuid>,
+    ) -> Result<Uuid> {
+        let id = self.create(kind, parent, name)?.id;
+        copy_content(self.connection, self.client_id, kind, source, id, sort_key)?;
+        changed.push(id);
+        if let Some(child_kind) = child_kind(kind) {
+            // Oldest first: the new IDs then keep the order of the originals.
+            for (child, key) in self.children(source, SortMode::Newest, None)?.into_iter().rev() {
+                let name = locate_existing(self.connection, child)?.name;
+                self.copy_tree(child_kind, child, Some(id), &name, &key, changed)?;
+            }
+        }
+        Ok(id)
+    }
+
+    /// "Name - copy", then "Name - copy 2" and so on. A copy of a copy continues the numbers.
+    fn name_for_copy(&self, source: &Location) -> Result<String> {
+        const SUFFIX: &str = " - copy";
+        let base = match source.name.rsplit_once(SUFFIX) {
+            Some((base, number)) if number.trim().chars().all(|c| c.is_ascii_digit()) => base,
+            _ => &source.name,
+        };
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT name FROM {} WHERE {} IS ?1 AND deleted = 0",
+            table(source.kind),
+            parent_column(source.kind)
+        ))?;
+        let parent = source.parent.map(|parent| parent.to_string());
+        let taken = statement.query_map([parent], |row| row.get(0))?;
+        let taken = taken.collect::<rusqlite::Result<std::collections::HashSet<String>>>()?;
+        let mut name = format!("{base}{SUFFIX}");
+        let mut number = 2;
+        while taken.contains(&name) {
+            name = format!("{base}{SUFFIX} {number}");
+            number += 1;
+        }
+        Ok(name)
     }
 
     fn delete(&self, id: Uuid) -> Result<Applied> {

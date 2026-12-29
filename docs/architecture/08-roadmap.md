@@ -17,6 +17,7 @@ every row. Models survive a JSON round trip, including unknown fields.
 ## Phase 2 – Project management (implemented)
 
 - Create, rename, move, delete and restore projects, collections and requests
+- Copy projects, collections and requests with everything in them
 - Tree, tabs, path selection, state markers, keyboard shortcuts
 - Drafts, commit, close dialogs, undo and redo, trash
 - Request editor for method, URL, query and headers, without sending
@@ -25,15 +26,16 @@ every row. Models survive a JSON round trip, including unknown fields.
 
 ## Phase 3 – HTTP engine
 
-*Needs D7.*
+*D7 is settled as recommended: assertions come after 1.0.*
 
-- Spike on reqwest limits, with a written result
-- Execution with streaming, cancellation, redirects, proxy and TLS settings
+- ✔ Spike on reqwest limits, with a written result in [03](03-domain-model.md)
+- ✔ Execution with streaming, cancellation, redirects, system proxy and TLS settings
+- ✔ Default headers, text and form bodies, a basic response view
+- ✔ Already from phase 4: chunked body storage and history with paging
 - Variables with highlighting and popover
 - Secrets and OS credential store **before** any authentication type
-- Body types, file handling, HEX editor
+- Binary and multipart bodies, file handling (copying a request must copy its files), HEX editor
 - Authentication: API key, Basic, Bearer; then JWT, OAuth 2.0, OAuth 1.0
-- A basic response view
 
 **Exit:** tested against a local server for every method, body type and authentication type, with the official OAuth 1.0 and PKCE test vectors.
 Canary secrets appear in no log, export or plain database column. A 5 GB upload runs with constant memory.

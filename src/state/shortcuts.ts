@@ -7,6 +7,7 @@ export const commands = {
   new_project: { label: "New project", combo: `${mod}+Alt+N` },
   new_collection: { label: "New collection", combo: `${mod}+Shift+N` },
   new_request: { label: "New request", combo: `${mod}+N` },
+  send: { label: "Send", combo: `${mod}+Enter` },
   save: { label: "Save", combo: `${mod}+S` },
   next_tab: { label: "Next tab", combo: "Ctrl+Tab" },
   previous_tab: { label: "Previous tab", combo: "Ctrl+Shift+Tab" },

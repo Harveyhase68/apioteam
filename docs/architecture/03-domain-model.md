@@ -53,5 +53,12 @@ The engine takes a resolved request and emits events: `started`, `headers`, `pro
 - OAuth callbacks use a listener on `127.0.0.1` with a random port, checked `state`, PKCE, a time limit, and the system browser.
 - Switching off TLS verification is possible per request and always visibly marked.
 
-**Phase 3 starts with a spike** to check in reqwest: raw header bytes, removal of default headers, connection phase timing,
-and CONNECT. If a required feature is impossible, only the `http` module changes.
+**Default headers.** Host, User-Agent, Accept, Accept-Encoding, Connection, and with a body Content-Type and Content-Length are
+added automatically and shown in the interface. All can be replaced. Host, Accept and Content-Length cannot be removed.
+
+**Limits of reqwest**, checked at the start of phase 3: raw header bytes are available. `Accept` is always sent, header
+names are normalized (`X-Api-Key`), and there is no timing of the connection phases. None of this justifies an HTTP client of our
+own; if that changes, only the `http` module is affected.
+
+**History.** `sent` never contains credentials: values of headers and parameters whose names suggest one are replaced by
+`[redacted]`.

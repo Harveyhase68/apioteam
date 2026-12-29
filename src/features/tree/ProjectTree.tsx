@@ -230,6 +230,7 @@ function menuItems(node: TreeNode): (MenuItem | "separator")[] {
   if (node.kind === "request")
     items.push({ label: "Open", hint: "Enter", run: () => void library.openTab(node.id) });
   items.push({ label: "Rename", hint: "F2", run: () => library.setRenaming(node.id) });
+  items.push({ label: "Make a copy", run: () => void library.copyItem(node.id) });
   if (node.sort) {
     items.push("separator");
     for (const sort of ["newest", "name", "manual"] as const) {

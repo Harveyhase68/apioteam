@@ -4,7 +4,7 @@ import type { ObjectKind, SortMode } from "./domain";
 /**
  * A change to the structure of the library.
  */
-export type Action = { "type": "create", kind: ObjectKind, parent: string | null, name: string, } | { "type": "rename", id: string, name: string, } | { "type": "move", id: string, parent: string, position: Position, } | { "type": "move_back", id: string, parent: string, sort_key: string, sort: SortMode, sort_of: string, } | { "type": "set_sort", id: string, sort: SortMode, } | { "type": "delete", id: string, } | { "type": "restore", id: string, };
+export type Action = { "type": "create", kind: ObjectKind, parent: string | null, name: string, } | { "type": "rename", id: string, name: string, } | { "type": "move", id: string, parent: string, position: Position, } | { "type": "move_back", id: string, parent: string, sort_key: string, sort: SortMode, sort_of: string, } | { "type": "set_sort", id: string, sort: SortMode, } | { "type": "copy", id: string, } | { "type": "delete", id: string, } | { "type": "restore", id: string, };
 
 export type Applied = { 
 /**

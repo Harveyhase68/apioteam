@@ -5,13 +5,20 @@ import { App } from "./App";
 import { useApp } from "./state/app";
 import { useLibrary } from "./state/library";
 import { useNotice } from "./state/notice";
-import { libraryBackend, node } from "./test-backend";
+import { useResponses } from "./state/responses";
+import { libraryBackend, node, response } from "./test-backend";
 
-const initial = [useApp.getState(), useLibrary.getState(), useNotice.getState()] as const;
+const initial = [
+  useApp.getState(),
+  useLibrary.getState(),
+  useNotice.getState(),
+  useResponses.getState(),
+] as const;
 beforeEach(() => {
   useApp.setState(initial[0], true);
   useLibrary.setState(initial[1], true);
   useNotice.setState(initial[2], true);
+  useResponses.setState(initial[3], true);
 });
 
 const nodes = () => [
@@ -183,6 +190,17 @@ test("a new request goes into the current collection, opens and is named", async
   await waitFor(() => expect(activeTab()).toBe("Login"));
 });
 
+test("a copy is made from the context menu and can be renamed at once", async () => {
+  const library = await start(open);
+  await userEvent.pointer({ keys: "[MouseRight]", target: screen.getByRole("treeitem", { name: /list/ }) });
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Make a copy" }));
+  const name = await screen.findByRole<HTMLInputElement>("textbox", { name: "Name" });
+  expect(name.value).toBe("list - copy");
+  await type(name, "{Control>}a{/Control}other token{Enter}");
+  await waitFor(() => expect(library.actions.at(-1)).toMatchObject({ type: "rename", name: "other token" }));
+  await waitFor(() => expect(activeTab()).toBe("other token"));
+});
+
 test("quitting asks only about requests edited since the start", async () => {
   let destroyed = 0;
   const library = await start({ ...open, "plugin:window|destroy": () => void destroyed++ });
@@ -203,4 +221,79 @@ test("a shortcut can be changed, and a double use is pointed out", async () => {
   expect(await screen.findAllByText("Used more than once")).toHaveLength(2);
   expect(tabNames()).toContain("Settings");
   expect(useApp.getState().preferences.shortcuts).toEqual({ save: "Ctrl+W" });
+});
+
+test("sending uses the unsaved edits and shows the response", async () => {
+  let sentUrl: string | undefined;
+  const library = await start({
+    ...open,
+    send_request: () => {
+      sentUrl = library.drafts.get("list")?.url;
+      return response("r1");
+    },
+  });
+  await type(url(), "/x{Control>}{Enter}{/Control}");
+  const panel = await screen.findByRole("region", { name: "Response" });
+  expect(await within(panel).findByText("200 OK")).toBeTruthy();
+  expect(sentUrl).toBe("https://list.test/x");
+  expect(library.saved.size).toBe(0);
+  const body = await within(panel).findByLabelText("Response body");
+  expect(body.textContent).toBe('{\n  "a": 1\n}');
+  await userEvent.click(within(panel).getByRole("checkbox", { name: "Formatted" }));
+  expect(body.textContent).toBe('{"a":1}');
+});
+
+test("a running request can be cancelled", async () => {
+  let finish: (value: unknown) => void;
+  await start({
+    ...open,
+    send_request: () => new Promise((resolve) => (finish = resolve)),
+    cancel_request: () =>
+      finish(response("r1", { outcome: "cancelled", status: null, error: "Cancelled.", body_size: 0 })),
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  expect(await screen.findByRole("button", { name: "Send" })).toBeTruthy();
+  expect((await screen.findByRole("alert")).textContent).toBe("Cancelled.");
+});
+
+test("the history shows older responses and continues with the next page", async () => {
+  await start({
+    ...open,
+    response_history: ({ after }: Record<string, unknown>) =>
+      after
+        ? { responses: [response("old", { status: 500 })], more: false }
+        : { responses: [response("new")], more: true },
+  });
+  const history = await screen.findByRole("region", { name: "Response history" });
+  await userEvent.click(await within(history).findByRole("button", { name: "Show older" }));
+  await userEvent.click(await within(history).findByRole("button", { name: /^500/ }));
+  expect(await screen.findByText("500 Internal Server Error")).toBeTruthy();
+});
+
+test("a default header can be switched off or replaced", async () => {
+  const library = await start(open);
+  await userEvent.click(screen.getByRole("tab", { name: "Headers" }));
+  await userEvent.click(await screen.findByRole("checkbox", { name: "Send User-Agent" }));
+  await waitFor(() =>
+    expect(library.drafts.get("list")?.settings.removed_default_headers).toEqual(["User-Agent"]),
+  );
+  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Send Host" }).disabled).toBe(true);
+  await userEvent.click(screen.getByRole("button", { name: "Replace Host" }));
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "value 1" }).value).toBe("a.test");
+});
+
+test("the text of a body stays when its type changes", async () => {
+  const library = await start(open);
+  await userEvent.click(screen.getByRole("tab", { name: /^Body/ }));
+  await userEvent.click(screen.getByRole("radio", { name: "JSON" }));
+  await type(screen.getByRole("textbox", { name: "Body" }), "a{Enter}b");
+  await userEvent.click(screen.getByRole("radio", { name: "Text" }));
+  await waitFor(() =>
+    expect(library.drafts.get("list")?.body).toMatchObject({
+      type: "text",
+      syntax: "text",
+      text: ["a", "b"],
+    }),
+  );
 });

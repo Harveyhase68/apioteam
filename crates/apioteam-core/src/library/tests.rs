@@ -333,3 +333,60 @@ fn ten_thousand_requests_stay_fast() {
     // Generous, because tests run unoptimized; a full scan per row would take minutes.
     assert!(whole_tree.as_millis() < 3000 && one_draft.as_millis() < 500);
 }
+
+#[test]
+fn a_copy_has_the_same_content_drafts_and_order() {
+    let lib = Library::new();
+    let (project, collection) = lib.collection();
+    let ids = lib.requests(collection, &["new", "saved", "edited"]);
+    save_draft(&lib.db, ids[1], &content("saved")).unwrap();
+    commit(&lib.db, lib.client, ids[1]).unwrap();
+    commit(&lib.db, lib.client, ids[2]).unwrap();
+    let edited = RequestContent { method: "POST".into(), ..content("draft") };
+    save_draft(&lib.db, ids[2], &edited).unwrap();
+    let before = lib.snapshot();
+
+    let copied = lib.apply(Action::Copy { id: project });
+    assert_eq!(copied.updated.len(), 5);
+    assert_eq!(copied.updated[0].name, "P - copy");
+    let names = |parent| {
+        let context = lib
+            .db
+            .prepare("SELECT name FROM request WHERE collection_id = ?1 ORDER BY created_at DESC, id DESC");
+        context
+            .unwrap()
+            .query_map([parent], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+    let copy = copied.updated.iter().find(|n| n.kind == ObjectKind::Collection).unwrap().id;
+    assert_eq!(names(copy.to_string()), names(collection.to_string()));
+    let find = |name: &str| copied.updated.iter().find(|n| n.name == name).unwrap();
+    assert_eq!(find("new").states, [ItemState::New]);
+    assert_eq!(find("saved").states, []);
+    assert_eq!(find("edited").states, [ItemState::Modified]);
+    assert_eq!(find("edited").method.as_deref(), Some("POST"));
+    assert_eq!(request(&lib.db, find("edited").id).unwrap().content, edited);
+
+    // Independent of the original, and undone as a whole.
+    save_draft(&lib.db, find("saved").id, &content("other")).unwrap();
+    assert_eq!(request(&lib.db, ids[1]).unwrap().content, content("saved"));
+    let undone = lib.apply(copied.undo);
+    assert_eq!(undone.removed.len(), 5);
+    assert_eq!(lib.snapshot(), before);
+}
+
+#[test]
+fn copies_are_numbered_and_stay_next_to_the_original() {
+    let lib = Library::new();
+    let (_, collection) = lib.collection();
+    let ids = lib.requests(collection, &["b", "a"]);
+    lib.apply(Action::SetSort { id: collection, sort: SortMode::Manual });
+    let copy = |id| lib.apply(Action::Copy { id });
+    let first = copy(ids[1]);
+    assert_eq!(first.updated.last().unwrap().name, "a - copy");
+    assert_eq!(copy(ids[1]).updated.last().unwrap().name, "a - copy 2");
+    assert_eq!(copy(first.id).updated.last().unwrap().name, "a - copy 3");
+    assert_eq!(lib.manual_order(collection), "aa - copy 2a - copya - copy 3b");
+}
