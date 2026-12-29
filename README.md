@@ -3,9 +3,12 @@
 A local-first desktop application for developing and testing HTTP APIs. No account, no mandatory cloud, no proprietary
 data format.
 
-> **Status: early development.** Requests can be organized, edited, sent and synchronized. There is no
-> release yet. Synchronization has only been tested against folders and simulated GitHub and GitLab servers. The Windows
-> packages are installed, started and removed in CI; the Linux and macOS packages are built but have not been tried by hand.
+**[Download](https://github.com/Harveyhase68/apioteam/releases)** for Windows, Linux and macOS, and see the
+[user guide](docs/user-guide.md).
+
+> **Status: first version.** It is used on Windows. The Linux and macOS packages are built and the tests pass there, but nobody has
+> tried them by hand yet. Synchronization is tested with folders, simulated GitHub and GitLab servers and 100,000 simulated runs; keep a
+> backup while it is new. The packages are not signed, so Windows and macOS show a warning.
 
 ## Available
 
