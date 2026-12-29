@@ -44,7 +44,8 @@ jobs:
         shell: bash
         run: |
           mkdir packages
-          find target/release/bundle -type f \( -name '*.exe' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' \) -exec cp {} packages/ \;
+          # The tools that build the AppImage are in the same folder.
+          find target/release/bundle -type f -name 'ApiOTeam*' \( -name '*.exe' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' \) -exec cp {} packages/ \;
           ls -l packages
       - name: Portable build and check
         if: runner.os == 'Windows'
