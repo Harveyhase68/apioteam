@@ -37,7 +37,7 @@ export function TrashTab() {
       <p className="mt-1 max-w-[70ch] text-muted">
         {items.length === 0
           ? "The trash is empty. Deleted items are kept here for 30 days."
-          : "Items are removed for good 30 days after they were deleted."}
+          : "Items are removed for good 30 days after they were deleted. If a deletion was already synchronized, restoring makes a copy."}
       </p>
       {items.length > 0 && (
         <>

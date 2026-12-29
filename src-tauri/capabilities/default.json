@@ -54,6 +54,18 @@
     "allow-protect-credential",
     "allow-export-items",
     "allow-inspect-import",
-    "allow-import-items"
+    "allow-import-items",
+    "allow-repositories",
+    "allow-connect-repository",
+    "allow-update-repository",
+    "allow-disconnect-repository",
+    "allow-synchronize",
+    "allow-accept-repository",
+    "allow-assign-project",
+    "allow-share-responses",
+    "allow-conflicts",
+    "allow-compare-versions",
+    "allow-resolve-conflict",
+    "allow-computer-name"
   ]
 }

@@ -13,5 +13,6 @@ pub mod preferences;
 pub mod repository;
 pub mod responses;
 pub mod secrets;
+pub mod sync;
 
 pub use error::{Error, ErrorInfo, Result};

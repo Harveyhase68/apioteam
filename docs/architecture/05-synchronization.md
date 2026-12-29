@@ -15,24 +15,30 @@ revision numbers.
 ## 5.2 Sequence
 
 ```text
- 1  Read repository.json.
- 2  Manifest unchanged and nothing to push?            → done
- 3  Fetch changed index files, then changed objects.
+ 1  Read the version of the remote.
+ 2  Known version and nothing to push?                 → done
+ 3  List all files; fetch those with a new version.
  4  Compare base, local and remote for every object    (table 5.3)
  5  Apply remote changes and record conflicts          one SQLite transaction
- 6  Nothing to push?                                   → step 11
- 7  Acquire the lock.
- 8  Read repository.json again. Changed since step 1?  → release, restart at 1
- 9  Upload assets, objects, tombstones, index files; then repository.json.
-10  Release the lock.
-11  Store the new base versions                        one SQLite transaction
+ 6  Nothing to push?                                   → done
+ 7  Remember what is about to be pushed                (repository.pending)
+ 8  Commit against the listing of step 3. Is it outdated? → restart at 1
+ 9  Store the new base versions                        one SQLite transaction
 ```
 
-- Step 9 raises `global_revision` by one and sets a new `commit_id`. The manifest is written last and only if it is still
-  the version read in step 8 (where the provider can check this). Objects are uploaded parents first.
+- **The object files are the truth.** `repository.json` and `index.json` describe them for other tools and prove whether a push
+  arrived completely; no decision relies on them alone.
+- Step 8 is one operation of the provider. GitHub and GitLab publish a single Git commit. File-based providers acquire the lock, list
+  again, upload assets, objects, tombstones and indexes, prove that the lock is still theirs, write `repository.json` and release the lock.
+  Every file is only replaced if it still has the version of step 3 (where the provider can check this).
+- A push raises `global_revision` by one and sets a new `commit_id`. Objects are uploaded parents first.
+- While another client holds the lock, listing answers "busy", since files that are being moved could seem to be missing.
 - Restarts are limited and use a growing random delay.
 - Pulling alone takes no lock and does not change the remote.
-- If the global revision is **lower** than last time, the repository was probably restored from a backup. Sync stops and asks.
+- If the global revision is **lower** than last time, or the repository ID differs, the repository was probably restored from a backup or
+  replaced. Sync stops and asks. Going on forgets all bases, so that every difference becomes a conflict.
+- If two clients create the repository at the same moment on a provider without exclusive locks, the older repository ID wins.
+- Local edits stay possible all the time; a change made during a sync is pushed by the next one.
 
 ### Interruptions
 
@@ -40,8 +46,8 @@ revision numbers.
 |---|---|
 | Steps 1–4 | Nothing has changed |
 | Step 5 | SQLite rolls back |
-| Step 9, before the manifest | Some object files are newer than the index. Each is complete by itself. Treated as an external edit, see 5.6 |
-| Between 9 and 11 | Next time local and remote have the same hash: rule 2 applies, and only the base is updated |
+| Step 8, before the manifest | Some object files are newer than the index. Each is complete by itself. Treated as an external edit, see 5.6 |
+| Between 8 and 9 | Next time local and remote have the same hash: rule 2 applies, and only the base is updated. `pending` tells which edits were on their way |
 
 Every step can be repeated safely.
 
@@ -71,7 +77,10 @@ Every step can be repeated safely.
   objects are missing, the user gets one question for the whole repository.
 - A deleted project or collection counts as modified (rule 12) if any object inside it has unsynchronized local changes.
 - Objects are looked up by UUID across the whole repository, so moving one between projects is a modification, not a deletion.
-- Drafts do not take part. A draft on an object changed by rule 4 is kept.
+- Drafts do not take part. A draft on an object changed by rule 4 is kept together with the version it was based on; saving it opens the
+  comparison.
+- Agreeing to a deletion remembers the deleted remote version (`tombstone.accepted_hash`). A newer remote version is a new conflict.
+- An object that moves to a project outside of the repository becomes a copy with a new UUID, and the original is deleted.
 - Applying a remote change takes over its revision. Resolving a conflict with local or merged content sets
   `max(local, remote) + 1`.
 
@@ -93,10 +102,10 @@ remains usable; base, local and remote are stored in `conflict`.
 
 | Choice | Effect |
 |---|---|
-| Keep mine | Local content is pushed with a higher revision |
+| Keep mine | Local content is pushed with a higher revision; the remote version moves to the trash as a copy |
 | Take theirs | Remote content replaces local content; the local version moves to the trash as a copy |
-| Keep both | Remote keeps the UUID; local becomes a copy with a new UUID |
-| Merge manually | The user picks per field in a three-way view |
+| Keep both | Requests only. Remote keeps the UUID; local becomes a copy with a new UUID |
+| Merge manually | The user picks mine or theirs per field. What only one side changed is preselected. Every version that was not taken as a whole moves to the trash |
 
 For deleted objects the choices are "delete" and "keep as a new object", because a deleted UUID is never reused. Nothing is
 merged automatically within one object in version 1.
@@ -129,13 +138,14 @@ merged automatically within one object in version 1.
 
 People may edit repository files by hand or merge them in Git. If a file's hash differs from the index and no lock is
 active, its content is validated and treated as a remote change. Invalid files are reported and never overwritten.
-File versions are listed on every manual sync, and unchanged ones are not downloaded.
+File versions are listed on every sync on request, at the start and whenever the remote has a new version; unchanged files are not downloaded.
 
 ## 5.7 Responses
 
-- Local only by default. Can be enabled per project for saved responses, or for individually selected history entries.
+- Local only by default. Can be enabled per project for kept responses. History entries are never shared; keep one to share it.
 - Responses never change after they are created, so they cannot conflict: they are only added or deleted.
-- Bodies are downloaded when opened, not during sync.
+- Bodies are downloaded during sync, so that everything also works offline.
+- If a response was renamed on two computers, the remote name wins. A response deleted elsewhere stays here as normal history.
 - An asset without references is removed by a client that holds the lock, 30 days at the earliest after it was uploaded.
 
 ## 5.8 Tombstones
@@ -154,4 +164,6 @@ lost responses. After every run:
 3. No deleted object returns under its old UUID.
 4. Running sync again without changes does nothing.
 
-The simulator is written **before** the first cloud provider.
+The simulator (`src/sync/simulator.rs`) was written before the first provider. `cargo test` runs a few hundred seeds; `SYNC_FROM` and
+`SYNC_RUNS` choose more, and `SYNC_SEED` repeats one. The same contract suite runs against a real folder and against simulated GitHub and
+GitLab servers.

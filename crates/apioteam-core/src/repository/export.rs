@@ -188,7 +188,7 @@ fn collect_responses(
     Ok(())
 }
 
-pub(super) fn response(connection: &Connection, info: ResponseInfo) -> Result<Response> {
+pub(crate) fn response(connection: &Connection, info: ResponseInfo) -> Result<Response> {
     let body: Option<(Option<String>, i64)> = connection
         .prepare_cached(
             "SELECT b.hash, b.size FROM response r JOIN body b ON b.id = r.body_id WHERE r.id = ?1",

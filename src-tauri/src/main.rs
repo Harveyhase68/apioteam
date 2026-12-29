@@ -65,6 +65,18 @@ fn main() {
             commands::export_items,
             commands::inspect_import,
             commands::import_items,
+            commands::repositories,
+            commands::connect_repository,
+            commands::update_repository,
+            commands::disconnect_repository,
+            commands::synchronize,
+            commands::accept_repository,
+            commands::assign_project,
+            commands::share_responses,
+            commands::conflicts,
+            commands::compare_versions,
+            commands::resolve_conflict,
+            commands::computer_name,
         ])
         .register_asynchronous_uri_scheme_protocol("content", content::serve)
         .setup(|app| {

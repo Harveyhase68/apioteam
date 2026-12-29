@@ -4,7 +4,7 @@ import { Method } from "../../components/Method";
 import { StateMark } from "../../components/StateMark";
 import { isSpecial, useLibrary } from "../../state/library";
 
-const specialNames = { settings: "Settings", trash: "Trash" };
+const specialNames = { settings: "Settings", sync: "Synchronization", trash: "Trash" };
 const kindNames: Partial<Record<ObjectKind, string>> = { project: "Project", collection: "Collection" };
 const DRAG_THRESHOLD = 5;
 

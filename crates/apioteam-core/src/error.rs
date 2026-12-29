@@ -49,6 +49,11 @@ pub enum Error {
     InvalidFile { path: String, reason: String },
     #[error("This was created by a newer version of ApiOTeam. Update the application to use it.")]
     FormatTooNew,
+    #[error(transparent)]
+    Sync(#[from] crate::sync::ProviderError),
+    /// The remote is not the one that was synchronized before.
+    #[error("{0} Nothing was changed.")]
+    RepositoryChanged(String),
     #[error("Database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("File error: {0}")]
@@ -82,6 +87,9 @@ impl Error {
             Self::AlreadySending => "already_sending",
             Self::InvalidFile { .. } => "invalid_file",
             Self::FormatTooNew => "format_too_new",
+            Self::Sync(crate::sync::ProviderError::Unauthorized) => "unauthorized",
+            Self::Sync(_) => "sync",
+            Self::RepositoryChanged(_) => "repository_changed",
             Self::Sqlite(_) => "sqlite",
             Self::Io(_) => "io",
             Self::Json(_) => "json",

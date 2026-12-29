@@ -22,8 +22,8 @@ repository/
 
 - File names are UUIDs or hashes, so renaming an object never moves a file, and every name is valid on every system.
 - Assets are immutable and named by their hash. Identical content within a project is stored once.
-- `index.json` lets a client find changed objects without downloading every file. `repository.json` contains the hash of
-  each index. Replacing the manifest therefore publishes the whole new state in one step.
+- `index.json` lets other tools find objects without reading every file, and `repository.json` contains the hash of each index. The object
+  files themselves are the truth, see [05](05-synchronization.md).
 
 ## 4.2 Rules for all files
 

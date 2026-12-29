@@ -1,3 +1,4 @@
+use super::content::{Object, commit, save_draft};
 use super::content::{commit_structure, copy_content};
 use super::order;
 use super::tree::{TreeNode, node, sort_name};
@@ -95,13 +96,34 @@ pub fn apply(connection: &Connection, client_id: Uuid, action: Action) -> Result
 }
 
 /// Puts a copy of an object, without what is inside of it, into the trash.
-pub(super) fn keep_in_trash(connection: &Connection, client_id: Uuid, id: Uuid) -> Result<()> {
+pub(crate) fn keep_in_trash(connection: &Connection, client_id: Uuid, id: Uuid) -> Result<()> {
     let context = Context { connection, client_id };
     let Location { kind, parent, name, sort_key, .. } = locate_existing(connection, id)?;
     let copy = context.create(kind, parent, &name)?.id;
     copy_content(connection, client_id, kind, id, copy, &sort_key)?;
-    context.delete(copy)?;
-    Ok(())
+    context.throw_away(copy, id)
+}
+
+/// The same for a version of an existing object that is not in the database.
+pub(crate) fn keep_version_in_trash(
+    connection: &Connection,
+    client_id: Uuid,
+    version: &Object,
+) -> Result<()> {
+    let context = Context { connection, client_id };
+    let id = version.meta().id;
+    let Location { kind, parent, .. } = locate_existing(connection, id)?;
+    let copy = context.create(kind, parent, version.name())?.id;
+    save_draft(connection, copy, version.content())?;
+    commit(connection, client_id, copy)?;
+    context.throw_away(copy, id)
+}
+
+/// Puts a copy with new UUIDs in the place of an object whose own UUIDs cannot be used any more.
+pub(crate) fn replace_with_copy(connection: &Connection, client_id: Uuid, id: Uuid) -> Result<Applied> {
+    let context = Context { connection, client_id };
+    let Location { parent, sort_key, .. } = locate_existing(connection, id)?;
+    context.replace_with_copy(id, parent, &sort_key)
 }
 
 struct Context<'a> {
@@ -110,6 +132,15 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
+    fn throw_away(&self, copy: Uuid, original: Uuid) -> Result<()> {
+        // When a project is restored, it is where the original is.
+        self.connection.execute(
+            "UPDATE project SET repository_id = (SELECT repository_id FROM project WHERE id = ?2) WHERE id = ?1",
+            [copy.to_string(), original.to_string()],
+        )?;
+        self.delete(copy).map(|_| ())
+    }
+
     fn create(&self, kind: ObjectKind, parent: Option<Uuid>, name: &str) -> Result<Applied> {
         let name = valid_name(name)?;
         self.check_parent(kind, parent)?;
@@ -177,6 +208,15 @@ impl Context<'_> {
             let low = at.checked_sub(1).map(|index| siblings[index].1.as_str());
             order::between(low, siblings.get(at).map(|(_, key)| key.as_str()))
         };
+        if self.changes_repository(old_parent, parent)? {
+            // A UUID belongs to one repository, where it counts as deleted from now on.
+            let mut applied = self.replace_with_copy(id, Some(parent), &sort_key)?;
+            for other in changed.into_iter().filter(|other| *other != id) {
+                applied.updated.push(node(self.connection, other)?);
+            }
+            applied.undo = Action::Move { id: applied.id, parent: old_parent, position: Position::Sorted };
+            return Ok(applied);
+        }
         self.place(&old, id, parent, &sort_key)?;
         let undo = Action::MoveBack { id, parent: old_parent, sort_key: old.sort_key, sort, sort_of: parent };
         self.applied(id, &changed, undo)
@@ -232,10 +272,43 @@ impl Context<'_> {
             let next = siblings.get(at + 1).map(|(_, key)| key.as_str());
             sort_key = order::between(Some(&siblings[at].1), next);
         }
-        let copy = self.copy_tree(source.kind, id, source.parent, &name, &sort_key, &mut changed)?;
+        let copy = self.copy_tree(source.kind, id, source.parent, &name, &sort_key, false, &mut changed)?;
         self.applied(copy, &changed, Action::Delete { id: copy })
     }
 
+    fn replace_with_copy(&self, id: Uuid, parent: Option<Uuid>, sort_key: &str) -> Result<Applied> {
+        let Location { kind, name, .. } = locate_existing(self.connection, id)?;
+        let mut changed = Vec::new();
+        let copy = self.copy_tree(kind, id, parent, &name, sort_key, true, &mut changed)?;
+        let removed = self.delete(id)?.removed;
+        self.remove_rows(&removed)?;
+        let applied = self.applied(copy, &changed, Action::Delete { id: copy })?;
+        Ok(Applied { removed, ..applied })
+    }
+
+    /// For objects that a copy has replaced. Their UUIDs stay reserved.
+    fn remove_rows(&self, ids: &[Uuid]) -> Result<()> {
+        for id in ids.iter().map(Uuid::to_string) {
+            self.connection.execute("DELETE FROM draft WHERE object_id = ?1", [&id])?;
+            for kind in [ObjectKind::Request, ObjectKind::Collection, ObjectKind::Project] {
+                self.connection.execute(&format!("DELETE FROM {} WHERE id = ?1", table(kind)), [&id])?;
+            }
+        }
+        Ok(())
+    }
+
+    fn changes_repository(&self, from: Uuid, to: Uuid) -> Result<bool> {
+        let project = |id: Uuid| self.project_of(id, &locate(self.connection, id)?);
+        let sql = "SELECT 1 FROM project a, project b WHERE a.id = ?1 AND b.id = ?2
+                   AND (a.repository_id IS NOT NULL AND a.repository_id IS NOT b.repository_id
+                        OR EXISTS (SELECT 1 FROM excluded_project WHERE project_id = a.id) AND a.id <> b.id)";
+        let ids = [project(from)?.to_string(), project(to)?.to_string()];
+        Ok(self.connection.prepare_cached(sql)?.exists(ids)?)
+    }
+
+    /// With `replaces`, the copy also takes over the responses, and what was
+    /// deleted from the original before.
+    #[allow(clippy::too_many_arguments)]
     fn copy_tree(
         &self,
         kind: ObjectKind,
@@ -243,6 +316,7 @@ impl Context<'_> {
         parent: Option<Uuid>,
         name: &str,
         sort_key: &str,
+        replaces: bool,
         changed: &mut Vec<Uuid>,
     ) -> Result<Uuid> {
         let id = self.create(kind, parent, name)?.id;
@@ -252,7 +326,25 @@ impl Context<'_> {
             // Oldest first: the new IDs then keep the order of the originals.
             for (child, key) in self.children(source, SortMode::Newest, None)?.into_iter().rev() {
                 let name = locate_existing(self.connection, child)?.name;
-                self.copy_tree(child_kind, child, Some(id), &name, &key, changed)?;
+                self.copy_tree(child_kind, child, Some(id), &name, &key, replaces, changed)?;
+            }
+        }
+        if replaces {
+            let sql = match child_kind(kind) {
+                Some(child) => format!(
+                    "UPDATE {0} SET {1} = ?2 WHERE {1} = ?1 AND deleted = 1",
+                    table(child),
+                    parent_column(child)
+                ),
+                None => "UPDATE response SET request_id = ?2 WHERE request_id = ?1".into(),
+            };
+            self.connection.execute(&sql, [source.to_string(), id.to_string()])?;
+            if kind == ObjectKind::Project {
+                self.connection.execute(
+                    "UPDATE project SET (repository_id, sync_responses) =
+                         (SELECT repository_id, sync_responses FROM project WHERE id = ?1) WHERE id = ?2",
+                    [source.to_string(), id.to_string()],
+                )?;
             }
         }
         Ok(id)
@@ -338,23 +430,39 @@ impl Context<'_> {
             [id.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        if synchronized {
-            // Needs a copy with new UUIDs; comes with synchronization in phase 6.
-            return Err(Error::InvalidPlace);
-        }
-
-        let mut restored = Vec::new();
-        for kind in [ObjectKind::Project, ObjectKind::Collection, ObjectKind::Request] {
-            // The time identifies the objects that were deleted together.
+        self.connection.execute(
+            &format!("UPDATE {} SET deleted = 0 WHERE id = ?1", table(root.kind)),
+            [id.to_string()],
+        )?;
+        let mut restored = vec![id];
+        let mut kinds = vec![(root.kind, 1)];
+        while let Some(kind) = child_kind(kinds[kinds.len() - 1].0) {
+            // The time identifies what was deleted together with its container.
             let mut statement = self.connection.prepare_cached(&format!(
-                "UPDATE {} SET deleted = 0
-                 WHERE id IN (SELECT object_id FROM tombstone WHERE deleted_at = ?1) RETURNING id",
-                table(kind)
+                "UPDATE {} SET deleted = 0 WHERE {} IN (SELECT value FROM json_each(?2))
+                 AND id IN (SELECT object_id FROM tombstone WHERE deleted_at = ?1) RETURNING id",
+                table(kind),
+                parent_column(kind)
             ))?;
-            let ids = statement.query_map([deleted_at], |row| uuid(row, 0))?;
-            restored.extend(ids.collect::<rusqlite::Result<Vec<_>>>()?);
+            let parents = serde_json::to_string(&restored[restored.len() - kinds[kinds.len() - 1].1..])?;
+            let ids = statement.query_map(params![deleted_at, parents], |row| uuid(row, 0))?;
+            let ids = ids.collect::<rusqlite::Result<Vec<_>>>()?;
+            kinds.push((kind, ids.len()));
+            restored.extend(ids);
         }
-        self.connection.execute("DELETE FROM tombstone WHERE deleted_at = ?1", [deleted_at])?;
+        if synchronized {
+            // Everyone else has deleted these UUIDs for good.
+            let mut changed = Vec::new();
+            let (kind, name, key) = (root.kind, &root.name, &root.sort_key);
+            let copy = self.copy_tree(kind, id, root.parent, name, key, true, &mut changed)?;
+            self.remove_rows(&restored)?;
+            return self.applied(copy, &changed, Action::Delete { id: copy });
+        }
+        for id in &restored {
+            self.connection.execute("DELETE FROM tombstone WHERE object_id = ?1", [id.to_string()])?;
+            // Its container can be a different one by now.
+            self.commit(locate(self.connection, *id)?.kind, *id)?;
+        }
         self.applied(id, &restored, Action::Delete { id })
     }
 

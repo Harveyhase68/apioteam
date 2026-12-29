@@ -8,11 +8,14 @@ import { isSpecial, parentForNew, useLibrary } from "../../state/library";
 import { useResponses } from "../../state/responses";
 import { useShortcuts, type Command } from "../../state/shortcuts";
 import { useTransfer } from "../../state/transfer";
+import { useAutomaticSync } from "../../state/sync";
 import { pathTo } from "../../state/tree";
 import { ContainerEditor } from "../container/ContainerEditor";
 import { RequestEditor } from "../request/RequestEditor";
 import { HistoryPanel } from "../response/HistoryPanel";
 import { SettingsTab } from "../settings/SettingsTab";
+import { CompareDialog } from "../sync/CompareDialog";
+import { SyncTab } from "../sync/SyncTab";
 import { TabBar } from "../tabs/TabBar";
 import { ExportDialog } from "../transfer/ExportDialog";
 import { ImportDialog } from "../transfer/ImportDialog";
@@ -46,7 +49,9 @@ export function MainWindow({ database }: { database: DatabaseInfo }) {
     void commands[command]();
   }, []);
   const transfer = useTransfer((state) => state.dialog);
-  const free = closePrompt === null && transfer === null;
+  const comparing = useLibrary((state) => state.comparing);
+  const free = closePrompt === null && transfer === null && comparing === null;
+  useAutomaticSync(database.path);
   useShortcuts(shortcuts, runCommand, free);
   useUndoKeys(free);
 
@@ -70,6 +75,7 @@ export function MainWindow({ database }: { database: DatabaseInfo }) {
       </main>
       {quickOpen && <QuickOpen onClose={closeQuickOpen} />}
       {closePrompt && <ClosePrompt prompt={closePrompt} />}
+      {comparing && <CompareDialog key={comparing} id={comparing} />}
       {transfer?.type === "import" && <ImportDialog />}
       {transfer?.type === "export" && <ExportDialog root={transfer.root} />}
     </div>
@@ -153,6 +159,8 @@ function Tabs({ database }: { database: DatabaseInfo }) {
           <NothingOpen />
         ) : active === "settings" ? (
           <SettingsTab database={database} />
+        ) : active === "sync" ? (
+          <SyncTab />
         ) : active === "trash" ? (
           <TrashTab />
         ) : kind === "request" ? (

@@ -3,9 +3,9 @@
 
 mod archive;
 mod credentials;
-mod export;
-mod format;
-mod import;
+pub(crate) mod export;
+pub(crate) mod format;
+pub(crate) mod import;
 
 pub use credentials::{Credential, protect_credential};
 pub use export::{

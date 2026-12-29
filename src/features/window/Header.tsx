@@ -6,7 +6,8 @@ import type { Point } from "../../components/Popup";
 import { useApp } from "../../state/app";
 import { isSpecial, parentForNew, useLibrary } from "../../state/library";
 import { comboFor } from "../../state/shortcuts";
-import { useTransfer } from "../../state/transfer";
+import { useSync } from "../../state/sync";
+import { count, useTransfer } from "../../state/transfer";
 import { groupChildren, pathTo } from "../../state/tree";
 
 const below = (event: MouseEvent<HTMLElement>): Point => {
@@ -22,9 +23,7 @@ export function Header({ database }: { database: DatabaseInfo }) {
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-3">
       <Path />
       <NewMenu />
-      <span className="text-muted" title={database.path}>
-        On this computer
-      </span>
+      <SyncStatus database={database} />
       <button
         type="button"
         aria-pressed={settingsActive}
@@ -34,6 +33,37 @@ export function Header({ database }: { database: DatabaseInfo }) {
         Settings
       </button>
     </header>
+  );
+}
+
+/** Whether others have the same, and what stands in the way. */
+function SyncStatus({ database }: { database: DatabaseInfo }) {
+  const { repositories, conflicts, running, errors } = useSync();
+  const openTab = useLibrary((state) => state.openTab);
+  const waiting = repositories.reduce((sum, repository) => sum + repository.waiting, 0);
+  const failed = repositories.find(({ id }) => errors[id]);
+  const text =
+    repositories.length === 0
+      ? "On this computer"
+      : running
+        ? "Synchronizing…"
+        : conflicts.length > 0
+          ? count(conflicts.length, "conflict")
+          : failed
+            ? "Not synchronized"
+            : waiting > 0
+              ? `${waiting} waiting for sync`
+              : "Synchronized";
+  const problem = conflicts.length > 0 || failed;
+  return (
+    <button
+      type="button"
+      title={failed ? errors[failed.id]?.message : database.path}
+      className={`rounded px-2 py-1 hover:bg-hover ${problem && !running ? "text-danger" : "text-muted"}`}
+      onClick={() => void openTab("sync")}
+    >
+      {text}
+    </button>
   );
 }
 

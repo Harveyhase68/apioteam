@@ -70,11 +70,24 @@ pub fn insert(connection: &Connection, object: &Object) -> Result<()> {
     overwrite(connection, object)
 }
 
-/// Replaces the saved version of an existing object. A draft stays.
+/// Replaces the saved version of an existing object. A draft stays, but cannot
+/// be saved without looking at the new version.
 pub fn overwrite(connection: &Connection, object: &Object) -> Result<()> {
     let table = table(object.kind());
     let meta = object.meta();
     let id = meta.id.to_string();
+    let new = object.content();
+    if let Some((_, edited)) = draft(connection, object.kind(), meta.id)? {
+        let old = committed(connection, meta.id)?.content();
+        if edited == new {
+            connection.execute("DELETE FROM draft WHERE object_id = ?1", [&id])?;
+        } else if old != new {
+            connection.execute(
+                "UPDATE draft SET base_definition = coalesce(base_definition, ?2) WHERE object_id = ?1",
+                params![id, definition(&old)?],
+            )?;
+        }
+    }
     connection.execute(
         &format!(
             "UPDATE {table} SET revision = ?2, updated_at = ?3, updated_by = ?4, name = ?5, sort_key = ?6,

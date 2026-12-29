@@ -17,7 +17,7 @@ The schema is in [migration 1](../../crates/apioteam-core/migrations/0001_initia
 - A new request stays "New" (`revision = 0`) until it is saved for the first time, so an empty request is never
   synchronized.
 - If sync changes an object that has a draft, `draft.base_revision` no longer matches. The draft is kept and
-  committing it opens the conflict view.
+  committing it opens the conflict view. `draft.base_definition` keeps what the draft was based on.
 
 The state shown to the user is derived, never stored:
 

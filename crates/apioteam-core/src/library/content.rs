@@ -21,6 +21,14 @@ pub(crate) enum Object {
 }
 
 impl Object {
+    pub fn from_json(kind: ObjectKind, json: &str) -> Result<Self> {
+        Ok(match kind {
+            ObjectKind::Project => Self::Project(serde_json::from_str(json)?),
+            ObjectKind::Collection => Self::Collection(serde_json::from_str(json)?),
+            _ => Self::Request(serde_json::from_str(json)?),
+        })
+    }
+
     pub fn kind(&self) -> ObjectKind {
         match self {
             Self::Project(_) => ObjectKind::Project,
@@ -221,8 +229,8 @@ pub fn discard_draft(connection: &Connection, id: Uuid) -> Result<TreeNode> {
 /// Makes the draft the saved version. Without changes, no revision is created.
 pub fn commit(connection: &Connection, client_id: Uuid, id: Uuid) -> Result<TreeNode> {
     let mut object = committed(connection, id)?;
-    if let Some((base_revision, content)) = draft(connection, object.kind(), id)? {
-        if base_revision != object.meta().revision {
+    if let Some((_, content)) = draft(connection, object.kind(), id)? {
+        if is_outdated(connection, id)? {
             return Err(Error::DraftOutdated);
         }
         object.set_content(content)?;
@@ -231,6 +239,12 @@ pub fn commit(connection: &Connection, client_id: Uuid, id: Uuid) -> Result<Tree
     store(connection, client_id, &object)?;
     set_method(connection, id, &object.content())?;
     node(connection, id)
+}
+
+/// Whether the saved version was replaced from elsewhere since the draft was begun.
+pub(crate) fn is_outdated(connection: &Connection, id: Uuid) -> Result<bool> {
+    let sql = "SELECT 1 FROM draft WHERE object_id = ?1 AND base_definition IS NOT NULL";
+    Ok(connection.prepare_cached(sql)?.exists([id.to_string()])?)
 }
 
 /// Gives a newly created object the content, draft and position of another one.

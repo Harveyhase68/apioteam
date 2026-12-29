@@ -6,118 +6,32 @@ GitHub and GitLab can publish many files in one atomic commit; other providers w
 therefore works with whole change sets. The sync engine never needs to know which provider it is using.
 
 ```rust
-use async_trait::async_trait;
-use std::time::Duration;
-use tokio::io::AsyncRead;
-use uuid::Uuid;
-
-/// Validated relative path with forward slashes and without "..".
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RepoPath(String);
-
-/// ETag, rev, commit SHA or similar. Only compared for equality.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Version(pub String);
-
-pub type ByteStream = Box<dyn AsyncRead + Send + Unpin>;
-
-#[derive(Debug, Clone, Copy)]
-pub struct Capabilities {
-    pub commit: CommitGuarantee,
-    pub lock: LockGuarantee,
+pub struct Guarantees {
+    /// All files of a change appear at once, or none.
+    pub atomic: bool,
+    /// Never two clients write at the same time.
+    pub exclusive: bool,
     pub max_file_size: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommitGuarantee {
-    /// All files appear at once, or none.
-    Atomic,
-    /// Files appear one by one; the manifest is replaced only if unchanged.
-    ConditionalManifest,
-    /// The manifest is checked and then replaced; a small race remains.
-    BestEffort,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LockGuarantee { NotNeeded, Exclusive, BestEffort }
-
-#[derive(Debug, Clone)]
-pub struct RemoteEntry {
-    pub path: RepoPath,
-    pub version: Version,
-    pub size: u64,
-}
-
-pub enum Change {
-    Put { path: RepoPath, size: u64, content: ByteStream },
-    Delete { path: RepoPath },
-}
-
-pub struct ChangeSet {
-    /// In upload order.
-    pub changes: Vec<Change>,
-    pub manifest: Vec<u8>,
-    /// Manifest version this change set is based on; `None` for a new repository.
-    pub expected_manifest: Option<Version>,
-    /// Commit message for Git providers.
-    pub summary: String,
-}
-
-pub enum CommitOutcome {
-    Committed { manifest: Version },
-    /// Another client was faster. Nothing has been published.
-    Stale,
-}
-
-pub enum LockOutcome {
-    Acquired(LockToken),
-    HeldBy { client_id: Uuid, expires_in: Option<Duration> },
-}
-
-pub struct LockToken { pub id: Uuid, pub version: Option<Version> }
-
-#[derive(Debug, thiserror::Error)]
-pub enum ProviderError {
-    #[error("sign-in required")]
-    Unauthorized,
-    #[error("access denied: {0}")]
-    Forbidden(String),
-    #[error("not found: {0}")]
-    NotFound(String),
-    #[error("provider asks to wait")]
-    RateLimited { retry_after: Option<Duration> },
-    #[error("storage is full")]
-    QuotaExceeded,
-    #[error("file too large for this provider: {0}")]
-    TooLarge(String),
-    #[error("lock was lost")]
-    LockLost,
-    #[error("network error: {0}")]
-    Network(String),
-    #[error("unexpected provider response: {0}")]
-    Unexpected(String),
-}
-
-pub type Result<T> = std::result::Result<T, ProviderError>;
-
 #[async_trait]
 pub trait StorageProvider: Send + Sync {
-    fn capabilities(&self) -> Capabilities;
-
-    /// All files below a prefix. An incomplete listing must be an error.
-    async fn list(&self, prefix: &RepoPath) -> Result<Vec<RemoteEntry>>;
-    async fn read(&self, path: &RepoPath) -> Result<(Version, ByteStream)>;
-    async fn commit(&self, changes: ChangeSet, lock: &LockToken) -> Result<CommitOutcome>;
-
-    async fn acquire_lock(&self, client_id: Uuid) -> Result<LockOutcome>;
-    async fn renew_lock(&self, token: &mut LockToken) -> Result<()>;
-    async fn release_lock(&self, token: LockToken) -> Result<()>;
+    fn guarantees(&self) -> Guarantees;
+    /// A quick look for changes. `None` if there is no repository yet.
+    async fn version(&self) -> Result<Option<Version>>;
+    /// An incomplete listing must be an error.
+    async fn list(&self) -> Result<Listing>;
+    async fn read(&self, entry: &RemoteEntry, target: Target<'_>) -> Result<()>;
+    /// `Stale` if something changed since the listing that the change was made for.
+    async fn commit(&self, changes: ChangeSet) -> Result<CommitOutcome>;
 }
 ```
 
-File-based providers share one helper that uploads the files in order, renews the lock and writes the manifest. All
-providers must pass the **same contract test suite**. Cloud providers run it against recorded or simulated servers in CI and against real test
-accounts before a release.
+Locks are an internal matter of `commit`, because Git providers need none. Providers that store single files implement the smaller
+`FileStore` (list, read, conditional write, delete); `FileProvider` adds the lock, its renewal and the order of uploads.
+The full definitions are in `crates/apioteam-core/src/sync/provider.rs` and `files.rs`.
+
+All providers must pass the **same contract test suite**, against simulated servers in CI and against real test accounts before a release.
 
 ## 6.2 Guarantees by provider
 
@@ -126,7 +40,7 @@ accounts before a release.
 | Local folder | Temporary file, then atomic rename | Exclusive: file created with "create new" | OS |
 | NAS / share | As local | Exclusive on SMB; depends on the server for NFS | Test on real devices |
 | GitHub | Atomic: blobs, tree and commit, then non-forced ref update | Not needed | Documented |
-| GitLab | Atomic: one commit with many actions; `last_commit_id` per file | Not needed | Documented; test the behaviour for *newly created* files |
+| GitLab | Atomic: one commit with many actions; every push replaces the manifest, whose `last_commit_id` must match | Not needed | Documented; test the behaviour for *newly created* files |
 | OneDrive | `If-Match`; mismatch returns 412 | Exclusive: create, fail if present | `If-Match` documented; test creation |
 | Dropbox | `update(rev)` without autorename fails on mismatch | Exclusive: `add` with unique content | Vendor SDK docs and forum; test |
 | Google Drive | Best effort | Best effort | No conditional write found in the v3 documentation |
@@ -138,9 +52,10 @@ downgraded to best effort and labelled accordingly.
 ## 6.3 Provider notes
 
 **GitHub and GitLab.** Uses the REST API, so Git need not be installed. One sync is one commit. The user picks the branch.
-Self-hosted GitLab works through a configurable address. File size limits are read from the current documentation in
-Phase 6; larger assets are skipped with a visible notice. Git history keeps old content, so **a deleted object remains
-retrievable there**, and the UI says so. Creating a public repository from the app is not offered.
+Self-hosted GitLab works through a configurable address. Files larger than 100 MB are skipped with a visible notice. More than 100 changed
+files are fetched as one ZIP archive, whose files are verified by their Git hash. Git history keeps old content, so **a deleted object remains
+retrievable there**, and the UI says so. The app does not create repositories, and warns when
+connecting to a public one.
 
 **Google Drive.** File names are not unique in a folder, so files are tracked by ID. For a lock, the client writes its own lock file, waits,
 lists all lock files, and continues only if its own is the oldest. This narrows the race but cannot exclude it. The scope is

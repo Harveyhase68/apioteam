@@ -65,7 +65,7 @@ raw text always work.
 
 **HTML preview.** Sandboxed frame without scripts or access to the application. External resources load only after a click.
 
-**Conflict.** Mine, base and theirs side by side, with differences marked per field. The four choices of [05](05-synchronization.md) are buttons
+**Conflict.** Mine and theirs side by side for every field that differs, with the previous value where both sides changed it. The four choices of [05](05-synchronization.md) are buttons
 with a sentence describing the result.
 
 **First start.** An empty project with a sample request and a hint for `CTRL+Enter`. No sign-up, no tour.

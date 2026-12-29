@@ -12,6 +12,10 @@ use apioteam_core::repository::{
 };
 use apioteam_core::responses::{self, HistoryPage, HistoryPosition, ResponseInfo, Storage};
 use apioteam_core::secrets::Protected;
+use apioteam_core::sync::{
+    self, Comparison, Conflict, ConnectRepository, Connected, Repository, RepositorySettings, Resolution,
+    SyncReport,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -330,4 +334,72 @@ pub async fn import_items(
     choices: HashMap<Uuid, Choice>,
 ) -> Result<ImportReport> {
     Ok(repository::import(&app, source, choices).await?)
+}
+
+#[tauri::command]
+pub async fn repositories(app: State<'_, AppState>) -> Result<Vec<Repository>> {
+    Ok(app.read(sync::repositories).await?)
+}
+
+/// Suggested as the name of this computer. Other people only see it if the user agrees.
+#[tauri::command]
+pub fn computer_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::fs::read_to_string("/etc/hostname"))
+        .map(|name| name.trim().to_owned())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn connect_repository(app: State<'_, AppState>, new: ConnectRepository) -> Result<Connected> {
+    Ok(sync::connect(&app, new).await?)
+}
+
+#[tauri::command]
+pub async fn update_repository(
+    app: State<'_, AppState>,
+    id: Uuid,
+    settings: RepositorySettings,
+) -> Result<()> {
+    Ok(sync::update(&app, id, settings).await?)
+}
+
+#[tauri::command]
+pub async fn disconnect_repository(app: State<'_, AppState>, id: Uuid) -> Result<()> {
+    Ok(sync::disconnect(&app, id).await?)
+}
+
+#[tauri::command]
+pub async fn synchronize(app: State<'_, AppState>, id: Uuid, thorough: bool) -> Result<SyncReport> {
+    Ok(sync::synchronize(&app, id, thorough).await?)
+}
+
+#[tauri::command]
+pub async fn accept_repository(app: State<'_, AppState>, id: Uuid) -> Result<()> {
+    Ok(sync::accept(&app, id).await?)
+}
+
+#[tauri::command]
+pub async fn assign_project(app: State<'_, AppState>, project: Uuid, repository: Option<Uuid>) -> Result<()> {
+    Ok(sync::assign_project(&app, project, repository).await?)
+}
+
+#[tauri::command]
+pub async fn share_responses(app: State<'_, AppState>, project: Uuid, share: bool) -> Result<()> {
+    Ok(app.write(move |connection, _| sync::set_share_responses(connection, project, share)).await?)
+}
+
+#[tauri::command]
+pub async fn conflicts(app: State<'_, AppState>) -> Result<Vec<Conflict>> {
+    Ok(app.read(sync::conflicts).await?)
+}
+
+#[tauri::command]
+pub async fn compare_versions(app: State<'_, AppState>, id: Uuid) -> Result<Comparison> {
+    Ok(app.read(move |connection| sync::compare(connection, id)).await?)
+}
+
+#[tauri::command]
+pub async fn resolve_conflict(app: State<'_, AppState>, id: Uuid, resolution: Resolution) -> Result<()> {
+    Ok(app.write(move |connection, client| sync::resolve(connection, client, id, &resolution)).await?)
 }

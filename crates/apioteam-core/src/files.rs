@@ -136,6 +136,17 @@ fn add_stored(connection: &Connection, id: Uuid, request: Uuid, name: &str, body
     Ok(())
 }
 
+/// Adds the content of a file that a request from elsewhere refers to.
+pub(crate) fn attach(connection: &Connection, id: Uuid, request: Uuid, name: &str, body: i64) -> Result<()> {
+    let known = connection
+        .prepare_cached(
+            "SELECT 1 WHERE EXISTS (SELECT 1 FROM request_asset WHERE id = ?1)
+             OR NOT EXISTS (SELECT 1 FROM request WHERE id = ?2)",
+        )?
+        .exists([id.to_string(), request.to_string()])?;
+    if known { Ok(()) } else { add_stored(connection, id, request, name, body) }
+}
+
 /// Connects the files of a request from elsewhere with contents in the
 /// database, by hash. Returns whether references had to change, because their
 /// IDs are used by another request or for something else.

@@ -28,6 +28,18 @@ import type {
   ImportSource,
 } from "./generated/repository";
 
+import type {
+  Comparison,
+  Conflict,
+  ConnectRepository,
+  Connected,
+  Repository,
+  RepositorySettings,
+  Resolution,
+  SyncReport,
+} from "./generated/sync";
+
+export type * from "./generated/sync";
 export type { DatabaseInfo, ErrorInfo, MovedDatabase, Preferences, Storage, Theme } from "./generated/app";
 
 export type { Field, ObjectKind, Request, RequestContent, SortMode } from "./generated/domain";
@@ -164,6 +176,26 @@ export const chooseImportFile = () =>
   open({ title: "Import", filters: [{ name: "Exports", extensions: ["zip", "json"] }] });
 export const chooseZipToSave = (defaultPath: string) =>
   save({ title: "Export", defaultPath, filters: [{ name: "ZIP file", extensions: ["zip"] }] });
+
+export const repositories = () => invoke<Repository[]>("repositories");
+export const computerName = () => invoke<string>("computer_name");
+export const connectRepository = (repository: ConnectRepository) =>
+  invoke<Connected>("connect_repository", { new: repository });
+export const updateRepository = (id: string, settings: RepositorySettings) =>
+  invoke<void>("update_repository", { id, settings });
+export const disconnectRepository = (id: string) => invoke<void>("disconnect_repository", { id });
+/** `thorough` also finds what was changed without this application. */
+export const synchronize = (id: string, thorough: boolean) =>
+  invoke<SyncReport>("synchronize", { id, thorough });
+export const acceptRepository = (id: string) => invoke<void>("accept_repository", { id });
+export const assignProject = (project: string, repository: string | null) =>
+  invoke<void>("assign_project", { project, repository });
+export const shareResponses = (project: string, share: boolean) =>
+  invoke<void>("share_responses", { project, share });
+export const conflicts = () => invoke<Conflict[]>("conflicts");
+export const compareVersions = (id: string) => invoke<Comparison>("compare_versions", { id });
+export const resolveConflict = (id: string, resolution: Resolution) =>
+  invoke<void>("resolve_conflict", { id, resolution });
 
 /** Calls `handler` instead of closing the window. */
 export const onCloseRequested = (handler: () => void) =>

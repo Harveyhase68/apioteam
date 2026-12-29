@@ -12,7 +12,8 @@ mod trash;
 mod tree;
 
 pub use actions::{Action, Applied, Position, apply};
-pub(crate) use content::{Object, committed, current};
+pub(crate) use actions::{keep_in_trash, keep_version_in_trash, replace_with_copy};
+pub(crate) use content::{Object, committed, current, is_outdated};
 pub use content::{commit, content, discard_draft, request, save_draft};
 pub(crate) use incoming::{
     Known, edit_everywhere, for_each_version, insert, known, overwrite, project_of, replace, subtree,

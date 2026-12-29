@@ -4,6 +4,8 @@ import type { Action, Applied, ItemState, RequestContent, ResponseInfo, TreeNode
 type Handler = (args: Record<string, unknown>) => unknown;
 
 const emptyLibrary: Record<string, Handler> = {
+  repositories: () => [],
+  conflicts: () => [],
   storage: () => ({
     file_size: 1,
     free: 0,

@@ -39,6 +39,8 @@ pub struct App {
     vault: Arc<Vault>,
     paths: Paths,
     database: RwLock<Option<Database>>,
+    /// Only one synchronization runs at a time.
+    pub(crate) synchronizing: tokio::sync::Mutex<()>,
 }
 
 impl App {
@@ -48,7 +50,13 @@ impl App {
 
     pub fn with_keys(paths: Paths, keys: Box<dyn KeyStore>) -> Arc<Self> {
         let vault = Arc::new(Vault::new(keys));
-        Arc::new(Self { http: Http::default(), vault, paths, database: RwLock::new(None) })
+        Arc::new(Self {
+            http: Http::default(),
+            vault,
+            paths,
+            database: RwLock::new(None),
+            synchronizing: Default::default(),
+        })
     }
 
     pub fn vault(&self) -> Arc<Vault> {

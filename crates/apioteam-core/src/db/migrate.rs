@@ -7,6 +7,7 @@ use std::path::Path;
 pub const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0001_initial.sql"),
     include_str!("../../migrations/0002_tabs_for_all_kinds.sql"),
+    include_str!("../../migrations/0003_synchronization.sql"),
 ];
 
 /// "APIO", stored in the file header to recognise our databases.

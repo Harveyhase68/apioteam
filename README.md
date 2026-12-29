@@ -3,8 +3,8 @@
 A local-first desktop application for developing and testing HTTP APIs. No account, no mandatory cloud, no proprietary
 data format.
 
-> **Status: early development.** Requests can be organized, edited and sent. Synchronization is
-> still missing, and there is no download.
+> **Status: early development.** Requests can be organized, edited, sent and synchronized. There is no
+> download yet, and synchronization has only been tested against folders and simulated GitHub and GitLab servers.
 
 ## Available
 
@@ -19,11 +19,13 @@ data format.
 - Response history without a size limit, kept responses, and an overview of used storage
 - Export to a documented JSON format, as a folder or ZIP file; import with a preview, also of cURL commands and Postman
   collections
+- Synchronization through GitHub, GitLab or a folder, for example on a NAS. Nothing is overwritten silently: if two people
+  change the same item, you compare both versions and choose
 - Configurable keyboard shortcuts, light and dark theme
 
 ## Planned
 
-- Optional sync through a folder, NAS, GitHub, GitLab, OneDrive, Dropbox, Google Drive or iCloud Drive
+- Synchronization through OneDrive, Dropbox, Google Drive and iCloud Drive
 
 Built with Rust, Tauri 2, React 19, TypeScript and SQLite.
 

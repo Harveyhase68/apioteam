@@ -160,7 +160,9 @@ fn an_outdated_draft_is_kept_and_not_committed() {
     commit(&lib.db, lib.client, id).unwrap();
     save_draft(&lib.db, id, &with_url("mine")).unwrap();
     // As a synchronization would do it.
-    lib.db.execute("UPDATE request SET revision = 5", []).unwrap();
+    let mut other = committed(&lib.db, id).unwrap();
+    other.set_content((&with_url("theirs")).into()).unwrap();
+    overwrite(&lib.db, &other).unwrap();
     assert!(matches!(commit(&lib.db, lib.client, id), Err(Error::DraftOutdated)));
     assert_eq!(request(&lib.db, id).unwrap().content.url, "mine");
 }

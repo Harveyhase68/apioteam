@@ -48,6 +48,18 @@ fn main() {
             "export_items",
             "inspect_import",
             "import_items",
+            "repositories",
+            "connect_repository",
+            "update_repository",
+            "disconnect_repository",
+            "synchronize",
+            "accept_repository",
+            "assign_project",
+            "share_responses",
+            "conflicts",
+            "compare_versions",
+            "resolve_conflict",
+            "computer_name",
         ]),
     ))
     .expect("the Tauri configuration is invalid");

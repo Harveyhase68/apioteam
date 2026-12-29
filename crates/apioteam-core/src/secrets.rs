@@ -249,7 +249,8 @@ pub(crate) mod tests {
         let vault = Vault::new(Box::new(Memory::default()));
         let [used, unused] = ["a", "b"].map(|text| id(&vault.protect(&db, text).unwrap().value));
         db.execute(
-            "INSERT INTO draft VALUES ('x', 'request', 0, ?1, 0)",
+            "INSERT INTO draft (object_id, kind, base_revision, definition, updated_at)
+             VALUES ('x', 'request', 0, ?1, 0)",
             [format!(r#"{{"auth":{{"token":{{"secret_ref":"{used}"}}}}}}"#)],
         )
         .unwrap();

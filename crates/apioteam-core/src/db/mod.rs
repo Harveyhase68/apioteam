@@ -227,6 +227,16 @@ fn configure(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// An empty database in memory, for simulations.
+#[cfg(test)]
+pub(crate) fn in_memory() -> Connection {
+    let mut connection = Connection::open_in_memory().unwrap();
+    connection.pragma_update(None, "foreign_keys", true).unwrap();
+    connection.set_prepared_statement_cache_capacity(256);
+    migrate::run(&mut connection, Path::new("memory"), migrate::MIGRATIONS).unwrap();
+    connection
+}
+
 pub fn open_reader(path: &Path) -> Result<Connection> {
     let connection = Connection::open_with_flags(
         path,

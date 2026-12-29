@@ -16,8 +16,9 @@ import { enqueue, queueIdle } from "./queue";
 import { secretsEntered } from "./secrets";
 import { groupChildren, pathTo, type Nodes } from "./tree";
 
-export type SpecialTab = "settings" | "trash";
-export const isSpecial = (tab: string): tab is SpecialTab => tab === "settings" || tab === "trash";
+const specialTabs = ["settings", "sync", "trash"] as const;
+export type SpecialTab = (typeof specialTabs)[number];
+export const isSpecial = (tab: string): tab is SpecialTab => specialTabs.some((special) => special === tab);
 
 /** An open item. History belongs to the session and is not stored. */
 interface Editing {
@@ -49,6 +50,9 @@ interface LibraryState {
   undoStack: Action[];
   redoStack: Action[];
   closePrompt: ClosePrompt | null;
+  /** Item with two versions that the user has to decide about. */
+  comparing: string | null;
+  compare: (id: string | null) => void;
 
   /** Writes all pending drafts. */
   flushDrafts: () => Promise<void>;
@@ -57,6 +61,8 @@ interface LibraryState {
   load: () => Promise<void>;
   /** After changes that did not come from here. Tabs stay open; undo steps do not. */
   reload: () => Promise<void>;
+  /** After a synchronization, while the user goes on working. Nothing that was typed is replaced. */
+  refresh: () => Promise<void>;
   select: (id: string | null) => void;
   setRenaming: (id: string | null) => void;
   run: (action: Action) => Promise<Applied | null>;
@@ -234,6 +240,8 @@ export const useLibrary = create<LibraryState>()((set, get) => {
     undoStack: [],
     redoStack: [],
     closePrompt: null,
+    comparing: null,
+    compare: (comparing) => set({ comparing }),
 
     flushDrafts: flushAll,
     flushDraft: flush,
@@ -251,6 +259,7 @@ export const useLibrary = create<LibraryState>()((set, get) => {
         undoStack: [],
         redoStack: [],
         closePrompt: null,
+        comparing: null,
       });
       const active = open.active ?? open.items[0];
       if (active) await get().openTab(active);
@@ -265,6 +274,21 @@ export const useLibrary = create<LibraryState>()((set, get) => {
       for (const id of Object.keys(editing).filter((item) => nodes.has(item))) await loadContent(id);
     },
 
+    refresh: async () => {
+      const nodes = new Map((await enqueue(api.loadTree)).map((node) => [node.id, node]));
+      set({ nodes });
+      removeTabs(get().tabs.filter((tab) => !isSpecial(tab) && !nodes.has(tab)));
+      for (const id of Object.keys(get().editing)) {
+        if (unsaved.has(id)) continue;
+        const before = get().editing[id];
+        const content = await enqueue(() => api.getContent(id));
+        const editing = get().editing[id];
+        // Typing may have started meanwhile.
+        if (!editing || editing !== before || unsaved.has(id)) continue;
+        if (JSON.stringify(content) === JSON.stringify(editing.content)) continue;
+        set({ editing: { ...get().editing, [id]: { content, past: [], future: [], last: null } } });
+      }
+    },
     select: (selected) => set({ selected }),
     setRenaming: (renaming) => set({ renaming }),
 
@@ -441,7 +465,8 @@ export const useLibrary = create<LibraryState>()((set, get) => {
         await api.flushDatabase();
         return true;
       } catch (error) {
-        reportError(error);
+        if (api.toErrorInfo(error).code === "draft_outdated") set({ comparing: id });
+        else reportError(error);
         return false;
       }
     },
