@@ -133,7 +133,9 @@ pub fn prepare(
             let known_place = project_of(*id, item);
             let Some(project) = known_place.or_else(old_place) else { continue };
             let path = repo_path(object_path(project, kind, *id))?;
-            if item.changed || !item.paths.contains(&path) {
+            // Only the first file is known to have this version. After an interrupted move, there can
+            // be an older one in the right place.
+            if item.changed || item.paths.first() != Some(&path) {
                 put.push((path.clone(), Contents::Bytes(Arc::new(encode_json(kind, &item.json)?))));
             }
             delete.extend(item.paths.iter().filter(|old| **old != path).cloned());

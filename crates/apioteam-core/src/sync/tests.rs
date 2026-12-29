@@ -440,3 +440,32 @@ async fn keeping_one_item_does_not_take_back_another_decision() {
     assert!(!one.exists(first).await && !two.exists(first).await);
     assert!(one.exists(second).await && two.exists(second).await);
 }
+
+#[tokio::test]
+async fn an_interrupted_move_does_not_bring_back_an_older_version() {
+    let folder = tempfile::tempdir().unwrap();
+    let place = Place::Folder { path: folder.path().to_string_lossy().into_owned(), copied: false };
+    let (one, two) = (Computer::new(&place).await, Computer::new(&place).await);
+    let [project, collection, request] = one.project().await;
+    let other = one.create(ObjectKind::Project, None, "Second").await;
+    assign_project(&one.app, other, Some(one.repository)).await.unwrap();
+    one.sync().await;
+    two.sync().await;
+
+    // The newer version is only in the place that the item is leaving.
+    let file = |project: Uuid| folder.path().join(format!("projects/{project}/requests/{request}.json"));
+    let newer = std::fs::read_to_string(file(project)).unwrap().replace("example.com/1", "example.com/newer");
+    let mut newer: serde_json::Value = serde_json::from_str(&newer).unwrap();
+    newer["revision"] = 50.into();
+    std::fs::create_dir_all(file(other).parent().unwrap()).unwrap();
+    std::fs::write(file(other), newer.to_string()).unwrap();
+
+    let another = two.create(ObjectKind::Request, Some(collection), "Causes a push").await;
+    two.edit(another, "https://example.com/2").await;
+    two.sync().await;
+    one.sync().await;
+    assert!(!file(other).exists());
+    for computer in [&one, &two] {
+        assert_eq!(computer.request(request).await.url, "https://example.com/newer");
+    }
+}
