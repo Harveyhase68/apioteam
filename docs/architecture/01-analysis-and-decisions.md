@@ -33,11 +33,12 @@ React UI  ──typed IPC──►  src-tauri (thin commands)  ──►  apiote
 | tokio / serde / uuid | 1.55.1 / 1.0.230 / 1.30.0 | |
 | zstd / blake3 / sha2 | 0.14.6 / 1.8.9 / 0.11.3 | |
 | keyring | 4.2.0 | 5.0 is in alpha |
+| oxlint | see `package.json` | Used instead of ESLint: typescript-eslint does not support TypeScript 7 yet |
 | React / Tailwind CSS | 19.3.1 / 4.3.5 | |
 | TypeScript / Vite / Vitest | 7.1.2 / 8.4.6 / 5.1.2 | |
 
-These are the newest stable releases, not yet a tested combination. Phase 1 proves that they build
-together and pins them in lock files.
+These versions build and run together; exact versions are pinned in the lock files. Migrations use a few lines of
+our own code, because `rusqlite_migration` does not support the current rusqlite.
 
 **Hash usage:** BLAKE3 for all of our own content hashes. SHA-256 only where a protocol demands it
 (PKCE, request signing). There is one hash format on disk.
@@ -87,9 +88,9 @@ These need a yes or no, because they change what users can expect:
 | **Untrusted HTML in the response preview** | High | Sandboxed frame, no scripts, no access to IPC, remote loading off by default |
 | **Unsigned Windows installer** triggers SmartScreen | Low | Decide on code signing before Phase 8 |
 
-## 1.4 Decisions to confirm
+## 1.4 Decisions
 
-Each has a recommendation. **D1–D5 shape the database and should be settled before Phase 1.**
+**D1–D5 and D10 were accepted as recommended on 2026-12-29.** The others are still open.
 
 | ID | Decision | Recommendation | Alternative and its cost | Needed by |
 |---|---|---|---|---|

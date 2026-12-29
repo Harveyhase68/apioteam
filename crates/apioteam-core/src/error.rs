@@ -1,0 +1,73 @@
+use serde::Serialize;
+use std::path::PathBuf;
+use ts_rs::TS;
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("No database file exists at {0}.")]
+    DatabaseMissing(PathBuf),
+    #[error("{0} is already in use by another ApiOTeam window.")]
+    DatabaseInUse(PathBuf),
+    #[error("{0} was created by a newer version of ApiOTeam. Update the application to open it.")]
+    DatabaseTooNew(PathBuf),
+    #[error("{0} is not an ApiOTeam database.")]
+    NotOurDatabase(PathBuf),
+    #[error("The database is closed.")]
+    DatabaseClosed,
+    #[error("{0} is on a network drive. SQLite databases can be damaged there, so choose a local folder.")]
+    NetworkLocation(PathBuf),
+    #[error("{0} already exists. Choose a new file name.")]
+    TargetExists(PathBuf),
+    #[error("Not enough free space: {needed} bytes needed, {available} bytes available.")]
+    NotEnoughSpace { needed: u64, available: u64 },
+    #[error("The copied database failed verification: {0}. The original is still in use.")]
+    CopyDamaged(String),
+    #[error("The settings file {path} cannot be read: {reason}")]
+    BootstrapUnreadable { path: PathBuf, reason: String },
+    #[error("An internal operation failed unexpectedly. No data was changed.")]
+    Panicked,
+    #[error("Database error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("File error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("Invalid JSON: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+impl Error {
+    /// Stable identifier the user interface can react to.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::DatabaseMissing(_) => "database_missing",
+            Self::DatabaseInUse(_) => "database_in_use",
+            Self::DatabaseTooNew(_) => "database_too_new",
+            Self::NotOurDatabase(_) => "not_our_database",
+            Self::DatabaseClosed => "database_closed",
+            Self::NetworkLocation(_) => "network_location",
+            Self::TargetExists(_) => "target_exists",
+            Self::NotEnoughSpace { .. } => "not_enough_space",
+            Self::CopyDamaged(_) => "copy_damaged",
+            Self::BootstrapUnreadable { .. } => "bootstrap_unreadable",
+            Self::Panicked => "internal",
+            Self::Sqlite(_) => "sqlite",
+            Self::Io(_) => "io",
+            Self::Json(_) => "json",
+        }
+    }
+}
+
+/// An error as the user interface receives it.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "app.ts")]
+pub struct ErrorInfo {
+    pub code: String,
+    pub message: String,
+}
+
+impl From<Error> for ErrorInfo {
+    fn from(error: Error) -> Self {
+        Self { code: error.code().into(), message: error.to_string() }
+    }
+}

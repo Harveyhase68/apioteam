@@ -1,0 +1,21 @@
+[workspace]
+members = ["crates/apioteam-core", "src-tauri"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "AGPL-3.0-only"
+repository = "https://github.com/Harveyhase68/apioteam"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+strip = true

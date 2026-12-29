@@ -3,9 +3,7 @@
 Each phase ends with something usable, and its exit criteria are checked in CI where possible. A phase does not begin
 while the previous one has open data-loss bugs. No unfinished feature is shown in the UI as if it worked.
 
-## Phase 1 – Foundation
-
-*Needs decisions D1–D5 and D10.*
+## Phase 1 – Foundation (implemented)
 
 - Workspace with `apioteam-core` and `src-tauri`, React app, version pinning
 - CI for Windows, Linux and macOS: format, lint, test, build

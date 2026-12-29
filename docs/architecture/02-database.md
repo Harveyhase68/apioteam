@@ -1,6 +1,6 @@
 # 2. Local database
 
-The full proposal is in [schema.sql](schema.sql). This page explains the choices behind it.
+The schema is in [migration 1](../../crates/apioteam-core/migrations/0001_initial.sql). This page explains the choices behind it.
 
 ## 2.1 Committed state and drafts
 
@@ -73,14 +73,15 @@ Moving the database:
 1. Check that the target is a local drive with enough space.
 2. Pause writers and create a consistent copy with SQLite's backup API.
 3. Run `integrity_check` and compare row counts on the copy.
-4. Switch `bootstrap.json` using an atomic rename, then reopen.
-5. Keep the old file until the user confirms its removal.
+4. Open the copy, then switch `bootstrap.json` using an atomic rename.
+5. Leave the old file in place and tell the user where it is.
 
 If any step fails, the old database remains active. A single-instance guard keeps two processes from running the
 application on the same database.
 
 ## 2.7 Migrations
 
-Migrations are numbered, embedded in the binary, forward-only, and each runs in a transaction. A backup copy is taken first.
-A database from a newer application version is refused with a clear message instead of being modified. Every released
+Migrations are numbered, embedded in the binary, forward-only, and each runs in a transaction. A backup copy (`<name>.before-v<n>`) is taken first.
+A database from a newer application version is refused with a clear message instead of being modified. Files of other applications are
+recognised by their `application_id` and left untouched. Every released
 schema is kept as a test fixture and migrated in CI.

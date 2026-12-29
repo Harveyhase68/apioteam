@@ -1,0 +1,62 @@
+@import "tailwindcss";
+@import "@fontsource-variable/jetbrains-mono";
+
+/* Plum is the only interface colour. Green, blue, amber and red are reserved
+   for HTTP methods, status codes and item states. */
+:root {
+  color-scheme: light;
+  --base: #eeedf1;
+  --panel: #fbfbfc;
+  --raised: #ffffff;
+  --line: #d3d0da;
+  --ink: #232029;
+  --muted: #625d6d;
+  --accent: #8b2a63;
+  --on-accent: #ffffff;
+  --selected: #f1e2eb;
+  --danger: #b3261e;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --base: #1a181f;
+  --panel: #221f28;
+  --raised: #2c2833;
+  --line: #3d3847;
+  --ink: #ebe8f0;
+  --muted: #a8a1b5;
+  --accent: #e291bd;
+  --on-accent: #33101f;
+  --selected: #45283a;
+  --danger: #ff9d94;
+}
+
+@theme inline {
+  --color-*: initial;
+  --color-base: var(--base);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-selected: var(--selected);
+  --color-danger: var(--danger);
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-base font-sans text-[13px] leading-normal text-ink select-none;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+}

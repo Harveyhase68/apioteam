@@ -1,0 +1,49 @@
+// No console window next to the application on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+mod folders;
+
+use apioteam_core::app::App;
+use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+
+fn main() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::open_database,
+            commands::open_other_database,
+            commands::create_database,
+            commands::move_database,
+            commands::check_database,
+            commands::get_preferences,
+            commands::set_preferences,
+        ])
+        .setup(|app| {
+            let folders = folders::choose(app.handle())?;
+            let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+                .title("ApiOTeam")
+                .inner_size(1280.0, 800.0)
+                .min_inner_size(720.0, 480.0);
+            if let Some(folder) = folders.webview {
+                window = window.data_directory(folder);
+            }
+            app.manage(App::new(folders.paths));
+            window.build()?;
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("ApiOTeam could not start");
+
+    app.run(|handle, event| {
+        if let RunEvent::Exit = event {
+            tauri::async_runtime::block_on(handle.state::<commands::AppState>().close());
+        }
+    });
+}

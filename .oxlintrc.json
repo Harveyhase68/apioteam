@@ -1,0 +1,6 @@
+{
+  "plugins": ["typescript", "react", "jsx-a11y", "import"],
+  "categories": { "correctness": "error", "suspicious": "warn" },
+  "rules": { "react/react-in-jsx-scope": "off", "import/no-unassigned-import": "off" },
+  "ignorePatterns": ["src/api/generated"]
+}
