@@ -5,7 +5,7 @@
 //! copies therefore work as for any other content. Unused ones are removed
 //! when the database is opened.
 
-use crate::domain::{SecretOrText, now, to_millis};
+use crate::domain::{SecretOrText, now, references, to_millis};
 use crate::{Error, Result};
 use aws_lc_rs::aead::{AES_256_GCM_SIV, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use aws_lc_rs::rand;
@@ -139,24 +139,17 @@ impl Vault {
 
 /// Called when a database is opened, when no undo step can bring one back.
 pub fn remove_unused(connection: &Connection) -> Result<()> {
-    let references = |table: &str, column: &str| {
-        format!("SELECT j.value FROM {table} t, json_tree(t.{column}) j WHERE j.key = 'secret_ref'")
-    };
-    let used = [
-        references("project", "definition"),
-        references("collection", "definition"),
-        references("request", "definition"),
-        references("draft", "definition"),
-        references("setting", "value"),
-        references("sync_base", "definition"),
-        references("sync_base", "previous_definition"),
-        references("conflict", "base"),
-        references("conflict", "local"),
-        references("conflict", "remote"),
-        "SELECT credential_id FROM repository WHERE credential_id IS NOT NULL".into(),
-    ]
-    .join(" UNION ALL ");
-    connection.execute(&format!("DELETE FROM secret WHERE id NOT IN ({used})"), [])?;
+    let any: bool = connection.query_row("SELECT EXISTS (SELECT 1 FROM secret)", [], |row| row.get(0))?;
+    if any {
+        let used = references("secret_ref");
+        connection.execute(
+            &format!(
+                "DELETE FROM secret WHERE id NOT IN ({used} UNION ALL
+                 SELECT credential_id FROM repository WHERE credential_id IS NOT NULL)"
+            ),
+            [],
+        )?;
+    }
     Ok(())
 }
 

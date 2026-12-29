@@ -1,8 +1,9 @@
 //! Turns an edited request into exactly what is sent.
 
 use super::auth::header_name;
-use super::resolve::Scope;
-use crate::domain::{Body, Field, HeaderEntry, RequestContent, TextSyntax};
+use super::payload::{Files, Payload};
+use super::resolve::{Resolved, Scope};
+use crate::domain::{Field, HeaderEntry, RequestContent};
 use crate::{Error, Result};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Method, Url};
@@ -16,7 +17,7 @@ pub struct Prepared {
     pub method: Method,
     pub url: Url,
     pub headers: HeaderMap,
-    pub body: Option<Vec<u8>>,
+    pub body: Option<Payload>,
     /// Headers to drop when another server is asked.
     pub credentials: Vec<HeaderName>,
 }
@@ -58,7 +59,7 @@ pub enum DefaultHeaderState {
 pub fn added_headers(
     scope: &Scope,
     content: &RequestContent,
-    resolved: Option<&RequestContent>,
+    resolved: Option<&Resolved>,
 ) -> Vec<DefaultHeader> {
     let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
     let own = |name: &str| content.headers.iter().any(|field| field.enabled && same(&field.name, name));
@@ -67,9 +68,20 @@ pub fn added_headers(
         scope.headers.iter().filter(|field| field.enabled && !field.name.trim().is_empty()).collect();
     let authentication = header_name(&content.auth).filter(|name| !name.is_empty());
 
-    let mut values = resolved.unwrap_or(content).clone();
+    let mut values = resolved.map_or(content, |resolved| &resolved.content).clone();
     values.headers.clone_from(&content.headers);
-    let mut headers = default_headers(&values);
+    let none = Files::new();
+    let files = resolved.map_or(&none, |resolved| &resolved.files);
+    // Without its files, only the rest is shown.
+    let body = Payload::new(&values.body, files).ok().flatten();
+    let mut headers = default_headers(&values, body.as_ref());
+    // The boundary is different each time.
+    for header in headers.iter_mut().filter(|header| header.name == "Content-Type") {
+        let multipart = header.value.as_deref().filter(|value| value.starts_with("multipart/"));
+        if let Some((kind, _)) = multipart.and_then(|value| value.split_once("=ApiOTeam-")) {
+            header.value = Some(format!("{kind}=…"));
+        }
+    }
     // Without the values of all variables, these are not known.
     if resolved.is_none() {
         for header in
@@ -106,8 +118,7 @@ pub fn added_headers(
 }
 
 /// Headers that HTTP needs or that servers usually expect.
-fn default_headers(content: &RequestContent) -> Vec<DefaultHeader> {
-    let body = body(&content.body).ok().flatten();
+fn default_headers(content: &RequestContent, body: Option<&(Payload, Option<String>)>) -> Vec<DefaultHeader> {
     let host = url(content).ok().and_then(|url| host(&url));
     let mut headers = vec![
         ("Host", host, false),
@@ -116,11 +127,11 @@ fn default_headers(content: &RequestContent) -> Vec<DefaultHeader> {
         ("Accept-Encoding", Some("gzip, deflate, br, zstd".into()), true),
         ("Connection", Some("keep-alive".into()), true),
     ];
-    if let Some((bytes, media_type)) = body {
+    if let Some((payload, media_type)) = body {
         if let Some(media_type) = media_type {
-            headers.push(("Content-Type", Some(media_type), true));
+            headers.push(("Content-Type", Some(media_type.clone()), true));
         }
-        headers.push(("Content-Length", Some(bytes.len().to_string()), false));
+        headers.push(("Content-Length", Some(payload.size().to_string()), false));
     }
     let state = |name: &str, removable: bool| {
         let same = |other: &str| other.trim().eq_ignore_ascii_case(name);
@@ -144,12 +155,12 @@ fn default_headers(content: &RequestContent) -> Vec<DefaultHeader> {
         .collect()
 }
 
-/// `content` is resolved.
-pub fn prepare(content: &RequestContent) -> Result<Prepared> {
+pub fn prepare(content: &RequestContent, files: &Files) -> Result<Prepared> {
+    let body = Payload::new(&content.body, files)?;
     let method = Method::from_bytes(content.method.as_bytes())
         .map_err(|_| Error::InvalidRequest("Enter a method, such as GET.".into()))?;
     let mut headers = HeaderMap::new();
-    for header in default_headers(content) {
+    for header in default_headers(content, body.as_ref()) {
         // The library adds these two itself.
         let calculated = matches!(header.name.as_str(), "Host" | "Content-Length");
         if let (DefaultHeaderState::Active, Some(value), false) = (header.state, header.value, calculated) {
@@ -164,8 +175,13 @@ pub fn prepare(content: &RequestContent) -> Result<Prepared> {
             return Err(Error::InvalidRequest(format!("The header with the value “{value}” has no name.")));
         }
     }
-    let body = body(&content.body)?.map(|(bytes, _)| bytes);
-    Ok(Prepared { method, url: url(content)?, headers, body, credentials: Vec::new() })
+    Ok(Prepared {
+        method,
+        url: url(content)?,
+        headers,
+        body: body.map(|(payload, _)| payload),
+        credentials: Vec::new(),
+    })
 }
 
 pub fn add_header(headers: &mut HeaderMap, name: &str, value: &str) -> Result<()> {
@@ -212,37 +228,6 @@ fn join_fields(fields: &[Field]) -> String {
         field.value.as_deref().map_or_else(|| name.clone(), |text| format!("{name}={}", value(text)))
     });
     parts.collect::<Vec<_>>().join("&")
-}
-
-/// The bytes to send and their type.
-fn body(body: &Body) -> Result<Option<(Vec<u8>, Option<String>)>> {
-    Ok(match body {
-        Body::None => None,
-        Body::Text { syntax, media_type, text } => {
-            let default = match syntax {
-                TextSyntax::Raw => None,
-                TextSyntax::Json => Some("application/json"),
-                TextSyntax::Xml => Some("application/xml"),
-                TextSyntax::Text => Some("text/plain; charset=utf-8"),
-            };
-            let media_type = media_type.clone().or(default.map(Into::into));
-            Some((text.0.join("\n").into_bytes(), media_type))
-        }
-        Body::FormUrlEncoded { fields } => {
-            let mut form = Url::parse("form:").map_err(|_| Error::Panicked)?;
-            form.query_pairs_mut().extend_pairs(
-                fields
-                    .iter()
-                    .filter(|f| f.enabled)
-                    .map(|f| (&f.name, f.value.as_deref().unwrap_or_default())),
-            );
-            let bytes = form.query().unwrap_or_default().as_bytes().to_vec();
-            Some((bytes, Some("application/x-www-form-urlencoded".into())))
-        }
-        Body::Binary { .. } | Body::Multipart { .. } => {
-            return Err(Error::InvalidRequest("This version cannot send files yet.".into()));
-        }
-    })
 }
 
 pub fn host(url: &Url) -> Option<String> {
@@ -338,7 +323,7 @@ fn is_sensitive(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::TextLines;
+    use crate::domain::{Body, TextLines, TextSyntax};
 
     fn field(name: &str, value: Option<&str>, enabled: bool) -> Field {
         Field { name: name.into(), value: value.map(Into::into), enabled, description: String::new() }
@@ -350,10 +335,10 @@ mod tests {
         Body::Text { syntax: TextSyntax::Json, media_type: None, text: TextLines(vec![text.into()]) }
     }
     fn url_of(content: &RequestContent) -> String {
-        prepare(content).unwrap().url.into()
+        prepare(content, &Files::new()).unwrap().url.into()
     }
     fn message(content: &RequestContent) -> String {
-        prepare(content).err().unwrap().to_string()
+        prepare(content, &Files::new()).err().unwrap().to_string()
     }
 
     #[test]
@@ -383,7 +368,9 @@ mod tests {
         let mut content = RequestContent { body: json("{}"), ..get("https://x.test:8443/a") };
         content.settings.removed_default_headers = vec!["user-agent".into(), "accept".into()];
         content.headers = vec![field("content-type", Some("application/ld+json"), true)];
-        let states: Vec<_> = default_headers(&content).into_iter().map(|h| (h.name, h.state)).collect();
+        let body = Payload::new(&content.body, &Files::new()).unwrap();
+        let states: Vec<_> =
+            default_headers(&content, body.as_ref()).into_iter().map(|h| (h.name, h.state)).collect();
         use DefaultHeaderState::*;
         let expected = [
             ("Host", Active),
@@ -395,8 +382,8 @@ mod tests {
             ("Content-Length", Active),
         ];
         assert_eq!(states, expected.map(|(name, state)| (name.to_string(), state)));
-        assert_eq!(default_headers(&content)[0].value.as_deref(), Some("x.test:8443"));
-        let headers = prepare(&content).unwrap().headers;
+        assert_eq!(default_headers(&content, body.as_ref())[0].value.as_deref(), Some("x.test:8443"));
+        let headers = prepare(&content, &Files::new()).unwrap().headers;
         assert_eq!(headers.get_all("content-type").iter().collect::<Vec<_>>(), ["application/ld+json"]);
         assert!(!headers.contains_key("user-agent"));
     }
@@ -421,13 +408,6 @@ mod tests {
     }
 
     #[test]
-    fn forms_are_encoded() {
-        let fields = vec![field("a b", Some("ä&="), true), field("off", None, false)];
-        let content = RequestContent { body: Body::FormUrlEncoded { fields }, ..get("x.test") };
-        assert_eq!(prepare(&content).unwrap().body.unwrap(), b"a+b=%C3%A4%26%3D");
-    }
-
-    #[test]
     fn credentials_are_redacted() {
         let redactor = Redactor::new(&["a b&ü/#".into()]);
         let mut headers = HeaderMap::new();
@@ -443,7 +423,7 @@ mod tests {
             query: vec![field("q", Some("a b&ü/#"), true)],
             ..get("https://x.test/a b&ü%2F%23/x")
         };
-        let url = prepare(&content).unwrap().url;
+        let url = prepare(&content, &Files::new()).unwrap().url;
         assert!(redactor.url(&url).ends_with("?q=[redacted]"));
         assert_eq!(redactor.text("failed for a b&ü/#."), "failed for [redacted].");
     }

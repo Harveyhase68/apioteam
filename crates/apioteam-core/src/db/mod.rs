@@ -146,6 +146,17 @@ impl Database {
         .await
     }
 
+    /// Gives unused space back to the disk. Needs room for a second copy meanwhile.
+    pub async fn compact(&self) -> Result<()> {
+        let needed = 2 * std::fs::metadata(&self.path)?.len();
+        let available = location::available_space(&self.path)?;
+        if available < needed {
+            return Err(Error::NotEnoughSpace { needed, available });
+        }
+        self.on_writer(|connection| Ok(connection.execute_batch("VACUUM")?)).await?;
+        self.checkpoint().await
+    }
+
     /// Looks for damage. `None` means that everything is fine.
     pub async fn check(&self) -> Result<Option<String>> {
         self.read(|connection| {
@@ -214,7 +225,7 @@ fn configure(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn open_reader(path: &Path) -> Result<Connection> {
+pub fn open_reader(path: &Path) -> Result<Connection> {
     let connection = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,

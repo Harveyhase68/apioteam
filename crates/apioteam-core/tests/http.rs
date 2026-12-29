@@ -5,6 +5,7 @@
 use apioteam_core::app::App;
 use apioteam_core::db::location::Paths;
 use apioteam_core::domain::*;
+use apioteam_core::files;
 use apioteam_core::http::{self, BodyKind};
 use apioteam_core::library::{self, Action};
 use apioteam_core::responses::{self, HistoryPosition, ResponseInfo};
@@ -185,7 +186,7 @@ async fn sends_what_is_shown_and_stores_the_answer() {
     let stored = client.app.read(move |db| responses::get(db, id)).await.unwrap();
     assert_eq!(stored, response);
     assert!(!serde_json::to_string(&stored).unwrap().contains("canary"));
-    let view = client.app.read(move |db| http::view(db, id)).await.unwrap();
+    let view = client.app.read(move |db| http::view(db, id, 0, false)).await.unwrap();
     assert_eq!((view.kind, view.formatted.as_deref()), (BodyKind::Json, Some("{\n  \"a\": 1\n}")));
 }
 
@@ -573,4 +574,94 @@ async fn signing_in_on_another_device() {
     http::sign_in(&client.app, id, |step| codes.lock().unwrap().push(step.code)).await.unwrap();
     assert_eq!(*codes.lock().unwrap(), [Some("ABCD".to_string())]);
     assert_eq!(http::send(&client.app, id, |_| {}).await.unwrap().status, Some(200));
+}
+
+#[tokio::test]
+async fn files_are_sent_from_the_database_and_from_disk() {
+    let (url, seen) = server(|_| answer("200 OK", "", b"")).await;
+    let client = Client::new().await;
+    let id = client.request(get(&url)).await;
+    let path = client.folder.path().join("a.csv");
+    // More than one chunk, and ending in the middle of one.
+    let text = "0123456789".repeat(60_000);
+    std::fs::write(&path, &text).unwrap();
+    let stored = files::add(&client.app, id, path.clone(), None).await.unwrap();
+    let linked = files::add(&client.app, id, path.clone(), Some(false)).await.unwrap();
+    assert!(stored.content.is_some() && linked.content.is_none());
+
+    let part = |name: &str, content| Part { name: name.into(), enabled: true, content };
+    let parts = vec![
+        part("note", PartContent::Text { value: "hello".into() }),
+        part("stored", PartContent::File { file: stored.clone() }),
+        part("linked", PartContent::File { file: linked.clone() }),
+    ];
+    for body in [Body::Binary { file: stored }, Body::Binary { file: linked }, Body::Multipart { parts }] {
+        let content = RequestContent { method: "POST".into(), body, ..get(&url) };
+        client.app.write(move |db, _| library::save_draft(db, id, &content)).await.unwrap();
+        let response = http::send(&client.app, id, |_| {}).await.unwrap();
+        assert_eq!(response.status, Some(200), "{:?}", response.error);
+    }
+    let requests = seen.lock().unwrap().clone();
+    for request in &requests[..2] {
+        assert!(request.contains("Content-Type: text/csv") && request.contains("Content-Length: 600000"));
+        assert!(!request.contains("Transfer-Encoding"));
+        assert_eq!(request.split_once("\r\n\r\n").unwrap().1, text);
+    }
+    let expected =
+        format!("name=\"linked\"; filename=\"a.csv\"\r\nContent-Type: text/csv\r\n\r\n{text}\r\n--");
+    assert!(requests[2].contains("name=\"note\"\r\n\r\nhello\r\n") && requests[2].contains(&expected));
+
+    // A copy keeps the files, also when the original is gone for good.
+    let copy = client.app.write(move |db, c| library::apply(db, c, Action::Copy { id })).await.unwrap().id;
+    client.app.write(move |db, c| library::apply(db, c, Action::Delete { id })).await.unwrap();
+    client.app.write(|db, _| library::empty_trash(db)).await.unwrap();
+    client.app.close().await;
+    client.app.open().await.unwrap();
+    assert_eq!(http::send(&client.app, copy, |_| {}).await.unwrap().status, Some(200));
+
+    std::fs::remove_file(path).unwrap();
+    let error = http::send(&client.app, copy, |_| {}).await.unwrap_err().to_string();
+    assert!(error.contains("“a.csv” is not on this computer"), "{error}");
+}
+
+#[tokio::test]
+async fn saved_responses_survive_cleaning_up() {
+    let (url, _) = server(|_| answer("200 OK", "", &[b'x'; 400_000])).await;
+    let client = Client::new().await;
+    let id = client.request(get(&url)).await;
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        ids.push(http::send(&client.app, id, |_| {}).await.unwrap().id);
+    }
+    let keep = ids[0];
+    let kept = client.app.write(move |db, _| responses::set_name(db, keep, Some(" Example "))).await.unwrap();
+    assert_eq!(kept.name.as_deref(), Some("Example"));
+    assert_eq!(client.app.read(move |db| responses::history(db, id, None)).await.unwrap().responses.len(), 1);
+    let before = client.app.read(responses::storage).await.unwrap();
+    assert_eq!((before.history_count, before.saved_count, before.saved_size), (1, 1, 400_000));
+    client.app.write(|db, _| responses::delete_older(db, i64::MAX)).await.unwrap();
+    client.app.database().await.unwrap().compact().await.unwrap();
+    let after = client.app.read(responses::storage).await.unwrap();
+    assert_eq!((after.history_count, after.saved_count, after.free), (0, 1, 0));
+    assert_eq!(client.app.read(move |db| responses::saved(db, id)).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn long_texts_are_shown_in_parts() {
+    // Characters of three bytes, so that a part would end inside of one.
+    let text = "€".repeat(500_000);
+    let body = text.clone().into_bytes();
+    let (url, _) = server(move |_| answer("200 OK", "Content-Type: text/plain\r\n", &body)).await;
+    let client = Client::new().await;
+    let id = client.send(get(&url)).await.id;
+    let mut shown = String::new();
+    let mut offset = Some(0);
+    while let Some(start) = offset {
+        let part = client.app.read(move |db| http::view(db, id, start, false)).await.unwrap();
+        shown += &part.text;
+        offset = part.next;
+    }
+    assert!(shown == text);
+    let whole = client.app.read(move |db| http::view(db, id, 0, true)).await.unwrap();
+    assert!(whole.next.is_none() && whole.text == text);
 }

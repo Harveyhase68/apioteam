@@ -4,6 +4,15 @@ import type { Action, Applied, ItemState, RequestContent, ResponseInfo, TreeNode
 type Handler = (args: Record<string, unknown>) => unknown;
 
 const emptyLibrary: Record<string, Handler> = {
+  storage: () => ({
+    file_size: 1,
+    free: 0,
+    history_count: 0,
+    history_size: 0,
+    saved_count: 0,
+    saved_size: 0,
+    files_size: 0,
+  }),
   load_tree: () => [],
   get_open_tabs: () => ({ items: [], active: null }),
   set_open_tabs: () => null,
@@ -66,6 +75,7 @@ export const node = (
 export const response = (id: string, more: Partial<ResponseInfo> = {}): ResponseInfo => ({
   id,
   request_id: "list",
+  name: null,
   outcome: "completed",
   error: null,
   status: 200,
@@ -107,7 +117,15 @@ export function libraryBackend(nodes: TreeNode[], more: Record<string, Handler> 
       { name: "User-Agent", value: "ApiOTeam", removable: true, state: "active" },
     ],
     response_history: () => ({ responses: [], more: false }),
-    view_response: () => ({ kind: "json", text: '{"a":1}', formatted: '{\n  "a": 1\n}', truncated: false }),
+    view_response: () => ({
+      kind: "json",
+      text: '{"a":1}',
+      formatted: '{\n  "a": 1\n}',
+      offset: 0,
+      next: null,
+      whole_possible: true,
+    }),
+    saved_responses: () => [],
     load_tree: () => [...tree.values()],
     get_content: (args) => drafts.get(text(args)) ?? committed(text(args)),
     scope: () => ({ collection: [], project: [], headers: [] }),

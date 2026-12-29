@@ -1,14 +1,16 @@
 /** The only module that talks to the backend. */
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { DatabaseInfo, ErrorInfo, MovedDatabase, Preferences } from "./generated/app";
-import type { Content, RequestContent } from "./generated/domain";
+import type { DatabaseInfo, ErrorInfo, MovedDatabase, Preferences, Storage } from "./generated/app";
+import type { Content, FileRef, RequestContent } from "./generated/domain";
 import type {
   BodyView,
   DefaultHeader,
+  FileInfo,
   HistoryPage,
   HistoryPosition,
+  Progress,
   Protected,
   ResponseInfo,
   Scope,
@@ -17,7 +19,7 @@ import type {
 } from "./generated/http";
 import type { Action, Applied, OpenTabs, TrashItem, TreeNode } from "./generated/library";
 
-export type { DatabaseInfo, ErrorInfo, MovedDatabase, Preferences, Theme } from "./generated/app";
+export type { DatabaseInfo, ErrorInfo, MovedDatabase, Preferences, Storage, Theme } from "./generated/app";
 
 export type { Field, ObjectKind, Request, RequestContent, SortMode } from "./generated/domain";
 export type {
@@ -25,6 +27,7 @@ export type {
   Body,
   CollectionContent,
   Content,
+  FileRef,
   HeaderEntry,
   ProjectContent,
   SecretOrText,
@@ -32,10 +35,13 @@ export type {
   Variable,
 } from "./generated/domain";
 export type {
+  BodyKind,
   BodyView,
   DefaultHeader,
+  FileInfo,
   HistoryPage,
   HistoryPosition,
+  Progress,
   Protected,
   ResponseInfo,
   Scope,
@@ -86,15 +92,36 @@ export const signIn = (id: string, onStep: (step: SignInStep) => void) => {
   steps.onmessage = onStep;
   return invoke<void>("sign_in", { id, steps });
 };
-export const sendRequest = (id: string, onProgress: (bytes: number) => void) => {
-  const progress = new Channel<number>();
+export const sendRequest = (id: string, onProgress: (progress: Progress) => void) => {
+  const progress = new Channel<Progress>();
   progress.onmessage = onProgress;
   return invoke<ResponseInfo>("send_request", { id, progress });
 };
 export const cancelRequest = (id: string) => invoke<void>("cancel_request", { id });
 export const responseHistory = (request: string, after: HistoryPosition | null) =>
   invoke<HistoryPage>("response_history", { request, after });
-export const viewResponse = (id: string) => invoke<BodyView>("view_response", { id });
+export const viewResponse = (id: string, offset: number, whole: boolean) =>
+  invoke<BodyView>("view_response", { id, offset, whole });
+export const readResponse = (id: string, offset: number, length: number) =>
+  invoke<ArrayBuffer>("read_response", { id, offset, length });
+/** Address of a received page or image, for a frame or picture. */
+export const contentUrl = (kind: "page" | "image", id: string) =>
+  `${convertFileSrc("", "content")}${kind}/${id}`;
+export const savedResponses = (request: string) => invoke<ResponseInfo[]>("saved_responses", { request });
+export const nameResponse = (id: string, name: string | null) =>
+  invoke<ResponseInfo>("name_response", { id, name });
+export const storage = () => invoke<Storage>("storage");
+export const deleteHistory = (before: number) => invoke<void>("delete_history", { before });
+export const compactDatabase = () => invoke<void>("compact_database");
+/** `copy` decides whether the database gets a copy; `null` leaves it to the size. */
+export const addFile = (request: string, path: string, copy: boolean | null) =>
+  invoke<FileRef>("add_file", { request, path, copy });
+export const addFileBytes = (request: string, name: string, mediaType: string | null, data: number[]) =>
+  invoke<FileRef>("add_file_bytes", { request, name, mediaType, data });
+export const fileInfo = (id: string) => invoke<FileInfo | null>("file_info", { id });
+export const readFile = (id: string, offset: number, length: number) =>
+  invoke<ArrayBuffer>("read_file", { id, offset, length });
+export const chooseFile = () => open({ multiple: false, directory: false });
 export const saveResponseBody = (id: string, path: string) =>
   invoke<void>("save_response_body", { id, path });
 export const deleteResponse = (id: string) => invoke<void>("delete_response", { id });

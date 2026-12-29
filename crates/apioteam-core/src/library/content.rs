@@ -4,7 +4,7 @@ use crate::domain::{
     Collection, Content, ObjectKind, ObjectMeta, Project, Request, SortMode, content_hash, from_millis, now,
     to_millis,
 };
-use crate::{Error, Result};
+use crate::{Error, Result, files};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -174,6 +174,16 @@ pub fn copy_content(
         ),
         params![ids.0, ids.1, sort_key],
     )?;
+    let files =
+        if kind == ObjectKind::Request { files::copy(connection, source, target)? } else { Vec::new() };
+    let use_own_files = |table: &str, id: &str| -> Result<()> {
+        for (old, new) in &files {
+            let sql = format!("UPDATE {table} SET definition = replace(definition, ?1, ?2) WHERE {id} = ?3");
+            connection.execute(&sql, params![old, new, ids.1])?;
+        }
+        Ok(())
+    };
+    use_own_files(table, "id")?;
     // What was never saved stays new in the copy.
     if committed(connection, source)?.meta().revision > 0 {
         commit(connection, client_id, target)?;
@@ -186,6 +196,7 @@ pub fn copy_content(
         ),
         params![ids.0, ids.1, to_millis(now())],
     )?;
+    use_own_files("draft", "object_id")?;
     set_method(connection, target, &content(connection, target)?)
 }
 

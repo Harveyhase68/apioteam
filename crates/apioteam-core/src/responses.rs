@@ -1,8 +1,7 @@
-//! Received responses. Bodies are split into chunks, so that their size is
-//! not limited and any part can be read on its own.
+//! Received responses.
 
 use crate::domain::{HeaderEntry, Outcome, SentRequest, Timing};
-use crate::{Error, Result};
+use crate::{Error, Result, bodies};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -10,7 +9,6 @@ use std::path::Path;
 use ts_rs::TS;
 use uuid::Uuid;
 
-pub const CHUNK_SIZE: usize = 256 * 1024;
 const PAGE: usize = 10;
 
 /// A response without its body.
@@ -19,6 +17,8 @@ const PAGE: usize = 10;
 pub struct ResponseInfo {
     pub id: Uuid,
     pub request_id: Uuid,
+    /// Set for responses the user keeps; the others are the history.
+    pub name: Option<String>,
     pub outcome: Outcome,
     pub error: Option<String>,
     pub status: Option<u16>,
@@ -55,13 +55,7 @@ pub struct HistoryPosition {
 
 /// Stores a response, at first without a body. Returns the ID for its body.
 pub fn insert(connection: &Connection, info: &ResponseInfo, with_body: bool) -> Result<Option<i64>> {
-    let body = if with_body {
-        connection
-            .execute("INSERT INTO body (state, chunk_size) VALUES ('writing', ?1)", [CHUNK_SIZE as i64])?;
-        Some(connection.last_insert_rowid())
-    } else {
-        None
-    };
+    let body = with_body.then(|| bodies::create(connection)).transpose()?;
     connection.execute(
         "INSERT INTO response (id, request_id, kind, outcome, error, status, http_version, sent, headers,
                                content_type, wire_size, body_size, body_id, duration_us, timing, received_at)
@@ -87,23 +81,9 @@ pub fn insert(connection: &Connection, info: &ResponseInfo, with_body: bool) -> 
     Ok(body)
 }
 
-/// Appends chunks. All but the last chunk of a body have the full size.
-pub fn append(connection: &Connection, body: i64, first: i64, data: &[u8]) -> Result<()> {
-    let mut statement = connection
-        .prepare_cached("INSERT INTO body_chunk (body_id, seq, codec, data) VALUES (?1, ?2, ?3, ?4)")?;
-    for (seq, chunk) in (first..).zip(data.chunks(CHUNK_SIZE)) {
-        let packed = zstd::bulk::compress(chunk, 1)?;
-        let (codec, stored) = if packed.len() < chunk.len() { (1, &packed[..]) } else { (0, chunk) };
-        statement.execute(params![body, seq, codec, stored])?;
-    }
-    connection.execute("UPDATE body SET size = size + ?2 WHERE id = ?1", params![body, data.len() as i64])?;
-    Ok(())
-}
-
 /// Records how receiving ended.
 pub fn finish(connection: &Connection, info: &ResponseInfo, body: i64, hash: &str) -> Result<()> {
-    let state = if info.outcome == Outcome::Completed { "complete" } else { "partial" };
-    connection.execute("UPDATE body SET state = ?2, hash = ?3 WHERE id = ?1", params![body, state, hash])?;
+    bodies::finish(connection, body, info.outcome == Outcome::Completed, hash)?;
     connection.execute(
         "UPDATE response SET outcome = ?2, error = ?3, wire_size = ?4, body_size = ?5, body_hash = ?6,
                              duration_us = ?7, timing = ?8 WHERE id = ?1",
@@ -122,7 +102,7 @@ pub fn finish(connection: &Connection, info: &ResponseInfo, body: i64, hash: &st
 }
 
 const COLUMNS: &str = "r.id, r.request_id, r.outcome, r.error, r.status, r.http_version, r.sent, r.headers,
-    r.content_type, r.wire_size, coalesce(b.size, 0), r.timing, r.received_at
+    r.content_type, r.wire_size, coalesce(b.size, 0), r.timing, r.received_at, r.name
     FROM response r LEFT JOIN body b ON b.id = r.body_id";
 
 /// Newest first, a page at a time.
@@ -134,7 +114,7 @@ pub fn history(
     let (time, id) =
         after.map_or((i64::MAX, String::new()), |after| (after.received_at, after.id.to_string()));
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT {COLUMNS} WHERE r.request_id = ?1 AND (r.received_at, r.id) < (?2, ?3)
+        "SELECT {COLUMNS} WHERE r.request_id = ?1 AND r.kind = 'history' AND (r.received_at, r.id) < (?2, ?3)
          ORDER BY r.received_at DESC, r.id DESC LIMIT ?4"
     ))?;
     let rows = statement.query_map(params![request.to_string(), time, id, PAGE as i64 + 1], read)?;
@@ -142,6 +122,82 @@ pub fn history(
     let more = responses.len() > PAGE;
     responses.truncate(PAGE);
     Ok(HistoryPage { responses, more })
+}
+
+/// The responses the user keeps, by name.
+pub fn saved(connection: &Connection, request: Uuid) -> Result<Vec<ResponseInfo>> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {COLUMNS} WHERE r.request_id = ?1 AND r.kind = 'saved' ORDER BY r.name COLLATE NOCASE, r.id"
+    ))?;
+    Ok(statement.query_map([request.to_string()], read)?.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Keeps a response under a name. Without one, it returns to the history.
+pub fn set_name(connection: &Connection, id: Uuid, name: Option<&str>) -> Result<ResponseInfo> {
+    let name = name.map(str::trim);
+    if name == Some("") {
+        return Err(Error::NameMissing);
+    }
+    let kind = if name.is_some() { "saved" } else { "history" };
+    connection.execute(
+        "UPDATE response SET kind = ?2, name = ?3 WHERE id = ?1",
+        params![id.to_string(), kind, name],
+    )?;
+    get(connection, id)
+}
+
+/// What takes up space in the database.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "app.ts")]
+pub struct Storage {
+    /// Size of the database file.
+    #[ts(type = "number")]
+    pub file_size: i64,
+    /// Space in the file that nothing uses any more.
+    #[ts(type = "number")]
+    pub free: i64,
+    #[ts(type = "number")]
+    pub history_count: i64,
+    #[ts(type = "number")]
+    pub history_size: i64,
+    #[ts(type = "number")]
+    pub saved_count: i64,
+    #[ts(type = "number")]
+    pub saved_size: i64,
+    #[ts(type = "number")]
+    pub files_size: i64,
+}
+
+pub fn storage(connection: &Connection) -> Result<Storage> {
+    let number = |sql: &str| connection.query_row(sql, [], |row| row.get::<_, i64>(0));
+    let page = number("PRAGMA page_size")?;
+    let responses = |kind: &str| {
+        connection.query_row(
+            "SELECT count(*), coalesce(sum(b.size), 0) FROM response r LEFT JOIN body b ON b.id = r.body_id
+             WHERE r.kind = ?1",
+            [kind],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+    };
+    let (history_count, history_size) = responses("history")?;
+    let (saved_count, saved_size) = responses("saved")?;
+    Ok(Storage {
+        file_size: number("PRAGMA page_count")? * page,
+        free: number("PRAGMA freelist_count")? * page,
+        history_count,
+        history_size,
+        saved_count,
+        saved_size,
+        files_size: number(
+            "SELECT coalesce(sum(size), 0) FROM body WHERE id IN (SELECT body_id FROM request_asset)",
+        )?,
+    })
+}
+
+/// Removes history entries of all requests that are older than `before`.
+pub fn delete_older(connection: &Connection, before: i64) -> Result<()> {
+    connection.execute("DELETE FROM response WHERE kind = 'history' AND received_at < ?1", [before])?;
+    Ok(())
 }
 
 pub fn get(connection: &Connection, id: Uuid) -> Result<ResponseInfo> {
@@ -163,21 +219,17 @@ pub fn clear_history(connection: &Connection, request: Uuid) -> Result<()> {
 
 /// Part of a body. Returns less at its end.
 pub fn read_body(connection: &Connection, id: Uuid, offset: u64, length: usize) -> Result<Vec<u8>> {
-    let chunk = CHUNK_SIZE as u64;
-    let end = offset.saturating_add(length as u64);
-    let mut data = Vec::new();
-    each_chunk(connection, id, (offset / chunk) as i64, end.div_ceil(chunk) as i64, |part| {
-        data.extend_from_slice(part);
-        Ok(())
-    })?;
-    data.drain(..data.len().min((offset % chunk) as usize));
-    data.truncate(length);
-    Ok(data)
+    body_id(connection, id)?.map_or(Ok(Vec::new()), |body| bodies::read(connection, body, offset, length))
 }
 
 /// Writes a whole body, a chunk at a time.
 pub fn write_body(connection: &Connection, id: Uuid, target: &mut impl Write) -> Result<()> {
-    each_chunk(connection, id, 0, i64::MAX, |part| Ok(target.write_all(part)?))
+    body_id(connection, id)?.map_or(Ok(()), |body| bodies::write(connection, body, target))
+}
+
+fn body_id(connection: &Connection, id: Uuid) -> Result<Option<i64>> {
+    let mut statement = connection.prepare_cached("SELECT body_id FROM response WHERE id = ?1")?;
+    statement.query_row([id.to_string()], |row| row.get(0)).optional()?.ok_or(Error::NotFound)
 }
 
 /// Writes a body to a file.
@@ -185,28 +237,6 @@ pub fn save_body(connection: &Connection, id: Uuid, path: &Path) -> Result<()> {
     let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
     write_body(connection, id, &mut file)?;
     file.into_inner().map_err(std::io::IntoInnerError::into_error)?.sync_all()?;
-    Ok(())
-}
-
-fn each_chunk(
-    connection: &Connection,
-    id: Uuid,
-    from: i64,
-    to: i64,
-    mut visit: impl FnMut(&[u8]) -> Result<()>,
-) -> Result<()> {
-    let mut statement = connection.prepare_cached(
-        "SELECT c.codec, c.data FROM response r JOIN body_chunk c ON c.body_id = r.body_id
-         WHERE r.id = ?1 AND c.seq >= ?2 AND c.seq < ?3 ORDER BY c.seq",
-    )?;
-    let mut rows = statement.query(params![id.to_string(), from, to])?;
-    while let Some(row) = rows.next()? {
-        let stored = row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
-        match row.get::<_, i64>(0)? {
-            0 => visit(stored)?,
-            _ => visit(&zstd::bulk::decompress(stored, CHUNK_SIZE)?)?,
-        }
-    }
     Ok(())
 }
 
@@ -225,6 +255,7 @@ fn read(row: &Row<'_>) -> rusqlite::Result<ResponseInfo> {
         body_size: row.get(10)?,
         timing: json(row, 11, false)?,
         received_at: row.get(12)?,
+        name: row.get(13)?,
     })
 }
 

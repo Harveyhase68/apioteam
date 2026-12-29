@@ -16,7 +16,7 @@ export interface TextPart {
   name?: string;
 }
 
-const pattern = /\{\{\s*([\p{L}\p{N}_.-]+)\s*\}\}/gu;
+export const pattern = /\{\{\s*([\p{L}\p{N}_.-]+)\s*\}\}/gu;
 
 /** Only for display; the backend replaces the variables. */
 export function splitVariables(text: string): TextPart[] {

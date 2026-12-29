@@ -38,4 +38,17 @@ expanded: Array<string>,
  */
 shortcuts: { [key in string]: string }, };
 
+/**
+ * What takes up space in the database.
+ */
+export type Storage = { 
+/**
+ * Size of the database file.
+ */
+file_size: number, 
+/**
+ * Space in the file that nothing uses any more.
+ */
+free: number, history_count: number, history_size: number, saved_count: number, saved_size: number, files_size: number, };
+
 export type Theme = "system" | "light" | "dark";

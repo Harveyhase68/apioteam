@@ -132,7 +132,11 @@ function Parts({ id, content, change }: { id: string; content: RequestContent; c
           />
         )}
         {section === "body" && (
-          <BodyEditor body={content.body} onChange={(body, edited) => change(`body.${edited}`, { body })} />
+          <BodyEditor
+            request={id}
+            body={content.body}
+            onChange={(body, edited) => change(`body.${edited}`, { body })}
+          />
         )}
         {section === "settings" && (
           <RequestSettings

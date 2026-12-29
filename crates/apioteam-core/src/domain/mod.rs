@@ -90,6 +90,30 @@ impl std::fmt::Display for TextLines {
     }
 }
 
+/// SQL that finds the IDs stored under `key` in all JSON of the database.
+pub(crate) fn references(key: &str) -> String {
+    let places = [
+        ("project", "definition"),
+        ("collection", "definition"),
+        ("request", "definition"),
+        ("draft", "definition"),
+        ("setting", "value"),
+        ("sync_base", "definition"),
+        ("sync_base", "previous_definition"),
+        ("conflict", "base"),
+        ("conflict", "local"),
+        ("conflict", "remote"),
+    ];
+    let select = |(table, column)| {
+        // Looking for the text first avoids parsing everything.
+        format!(
+            "SELECT j.value FROM {table} t, json_tree(t.{column}) j
+             WHERE instr(t.{column}, '\"{key}\"') > 0 AND j.key = '{key}' AND j.value IS NOT NULL"
+        )
+    };
+    places.map(select).join(" UNION ALL ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,8 +1,10 @@
 import type { Body, TextSyntax } from "../../api";
-import { VariableText } from "../../components/VariableText";
+import { Code } from "../../components/Code";
 import { FieldTable } from "./FieldTable";
+import { FileField } from "./FileField";
+import { noFile, PartTable } from "./PartTable";
 
-type Choice = "none" | TextSyntax | "form";
+type Choice = "none" | TextSyntax | "form" | "multipart" | "file";
 const choices: { id: Choice; label: string }[] = [
   { id: "none", label: "None" },
   { id: "json", label: "JSON" },
@@ -10,18 +12,23 @@ const choices: { id: Choice; label: string }[] = [
   { id: "text", label: "Text" },
   { id: "raw", label: "Raw" },
   { id: "form", label: "Form" },
+  { id: "multipart", label: "Multipart" },
+  { id: "file", label: "File" },
 ];
 
-const choiceOf = (body: Body): Choice | null => {
+const choiceOf = (body: Body): Choice => {
   if (body.type === "none") return "none";
   if (body.type === "text") return body.syntax;
-  return body.type === "form_url_encoded" ? "form" : null;
+  if (body.type === "form_url_encoded") return "form";
+  return body.type === "binary" ? "file" : "multipart";
 };
 
 export function BodyEditor({
+  request,
   body,
   onChange,
 }: {
+  request: string;
   body: Body;
   /** `edited` names what changed, so that typing is undone as one step. */
   onChange: (body: Body, edited: string) => void;
@@ -30,6 +37,8 @@ export function BodyEditor({
   const choose = (choice: Choice) => {
     if (choice === "none") onChange({ type: "none" }, "type");
     else if (choice === "form") onChange({ type: "form_url_encoded", fields: [] }, "type");
+    else if (choice === "multipart") onChange({ type: "multipart", parts: [] }, "type");
+    else if (choice === "file") onChange({ type: "binary", file: noFile() }, "type");
     // The text stays when only its type changes.
     else if (body.type === "text") onChange({ ...body, syntax: choice }, "type");
     else onChange({ type: "text", syntax: choice, media_type: null, text: [""] }, "type");
@@ -55,14 +64,28 @@ export function BodyEditor({
       {body.type === "none" && <p className="text-muted">The request is sent without a body.</p>}
       {body.type === "text" && (
         <div className="min-h-24 flex-1 rounded border border-line bg-raised">
-          <VariableText
-            multiline
-            aria-label="Body"
+          <Code
+            label="Body"
             value={body.text.join("\n")}
-            className="w-full resize-none p-2 font-mono text-xs"
-            onChange={(event) => onChange({ ...body, text: event.target.value.split("\n") }, "text")}
+            language={body.syntax}
+            onChange={(text) => onChange({ ...body, text: text.split("\n") }, "text")}
           />
         </div>
+      )}
+      {body.type === "multipart" && (
+        <PartTable
+          request={request}
+          parts={body.parts}
+          onChange={(parts, cell) => onChange({ ...body, parts }, cell)}
+        />
+      )}
+      {body.type === "binary" && (
+        <FileField
+          detailed
+          request={request}
+          file={body.file.file_name ? body.file : null}
+          onChange={(file) => onChange({ ...body, file }, "file")}
+        />
       )}
       {body.type === "form_url_encoded" && (
         <FieldTable
@@ -71,7 +94,6 @@ export function BodyEditor({
           onChange={(fields, cell) => onChange({ ...body, fields }, cell)}
         />
       )}
-      {active === null && <p className="text-muted">This version cannot edit this type of body.</p>}
     </div>
   );
 }

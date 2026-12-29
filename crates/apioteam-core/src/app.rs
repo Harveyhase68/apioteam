@@ -5,7 +5,7 @@ use crate::http::Http;
 use crate::library;
 use crate::preferences::Preferences;
 use crate::secrets::{self, KeyStore, SystemKeys, Vault};
-use crate::{Error, Result};
+use crate::{Error, Result, files};
 use rusqlite::{Connection, Transaction};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -177,7 +177,8 @@ impl App {
         opened
             .write(|transaction| {
                 library::remove_expired(transaction)?;
-                secrets::remove_unused(transaction)
+                secrets::remove_unused(transaction)?;
+                files::remove_unused(transaction)
             })
             .await?;
         let info = info(&opened);

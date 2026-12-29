@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
@@ -45,6 +46,9 @@ async function type(input: HTMLElement, text: string) {
   act(() => input.focus());
   await userEvent.keyboard(text);
 }
+
+/** The text in a code editor, which only renders what is visible. */
+const code = (label: string) => EditorView.findFromDOM(screen.getByLabelText(label))?.state.doc.toString();
 
 async function start(more = {}) {
   const library = libraryBackend(nodes(), more);
@@ -238,10 +242,10 @@ test("sending uses the unsaved edits and shows the response", async () => {
   expect(await within(panel).findByText("200 OK")).toBeTruthy();
   expect(sentUrl).toBe("https://list.test/x");
   expect(library.saved.size).toBe(0);
-  const body = await within(panel).findByLabelText("Response body");
-  expect(body.textContent).toBe('{\n  "a": 1\n}');
-  await userEvent.click(within(panel).getByRole("checkbox", { name: "Formatted" }));
-  expect(body.textContent).toBe('{"a":1}');
+  await within(panel).findByLabelText("Response body");
+  expect(code("Response body")).toBe('{\n  "a": 1\n}');
+  await userEvent.click(within(panel).getByRole("button", { name: "Raw" }));
+  await waitFor(() => expect(code("Response body")).toBe('{"a":1}'));
 });
 
 test("a running request can be cancelled", async () => {
@@ -382,4 +386,57 @@ test("a collection has its own tab with variables", async () => {
       { name: "a", value: "" },
     ]),
   );
+});
+
+test("a file is chosen for the body and can be edited as HEX", async () => {
+  const added: unknown[] = [];
+  const file = { asset_id: "f1", file_name: "a.bin", media_type: null, content: null };
+  const library = await start({
+    ...open,
+    "plugin:dialog|open": () => "C:\\a.bin",
+    add_file: (args: Record<string, unknown>) => {
+      added.push(args);
+      return file;
+    },
+    file_info: () => ({ size: 2, path: null }),
+    read_file: () => new Uint8Array([1, 255]).buffer,
+    add_file_bytes: (args: Record<string, unknown>) => {
+      added.push(args["data"]);
+      return { ...file, asset_id: "f2" };
+    },
+  });
+  await userEvent.click(screen.getByRole("tab", { name: /^Body/ }));
+  await userEvent.click(screen.getByRole("radio", { name: "File" }));
+  await userEvent.click(screen.getByRole("button", { name: "Choose file…" }));
+  await screen.findByText("a.bin");
+  expect(added[0]).toEqual({ request: "list", path: "C:\\a.bin", copy: null });
+  await userEvent.click(await screen.findByRole("button", { name: "Edit as HEX…" }));
+  const bytes = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Bytes as HEX" });
+  expect(bytes.value).toBe("01 ff");
+  await userEvent.clear(bytes);
+  await type(bytes, "01 ff 0");
+  const use = screen.getByRole<HTMLButtonElement>("button", { name: "Use these bytes" });
+  expect(use.disabled).toBe(true);
+  await type(bytes, "a");
+  await userEvent.click(use);
+  await waitFor(() => expect(library.drafts.get("list")?.body).toMatchObject({ file: { asset_id: "f2" } }));
+  expect(added[1]).toEqual([1, 255, 10]);
+});
+
+test("a response can be kept under a name", async () => {
+  let saved = false;
+  const kept = response("r1", { name: "Example" });
+  await start({
+    ...open,
+    response_history: () => ({ responses: saved ? [] : [response("r1")], more: false }),
+    saved_responses: () => (saved ? [kept] : []),
+    name_response: () => {
+      saved = true;
+      return kept;
+    },
+  });
+  await userEvent.click(await screen.findByRole("button", { name: "Keep…" }));
+  await type(screen.getByRole("textbox", { name: "Name" }), "Example{Enter}");
+  expect(await screen.findByRole("button", { name: "Return to history" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Example/, current: true })).toBeTruthy();
 });

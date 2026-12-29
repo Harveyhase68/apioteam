@@ -33,6 +33,16 @@ fn main() {
             "token_status",
             "sign_in",
             "forget_token",
+            "add_file",
+            "add_file_bytes",
+            "file_info",
+            "read_file",
+            "read_response",
+            "saved_responses",
+            "name_response",
+            "storage",
+            "delete_history",
+            "compact_database",
         ]),
     ))
     .expect("the Tauri configuration is invalid");

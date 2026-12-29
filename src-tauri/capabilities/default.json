@@ -39,6 +39,16 @@
     "allow-reveal-secret",
     "allow-token-status",
     "allow-sign-in",
-    "allow-forget-token"
+    "allow-forget-token",
+    "allow-add-file",
+    "allow-add-file-bytes",
+    "allow-file-info",
+    "allow-read-file",
+    "allow-read-response",
+    "allow-saved-responses",
+    "allow-name-response",
+    "allow-storage",
+    "allow-delete-history",
+    "allow-compact-database"
   ]
 }

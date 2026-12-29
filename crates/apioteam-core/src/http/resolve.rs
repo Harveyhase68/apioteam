@@ -1,9 +1,12 @@
 //! Replaces `{{variables}}` and references to secrets with their values.
 //! This happens in memory only; the stored request stays as it is.
 
-use crate::domain::{Auth, Body, Content, Field, PartContent, RequestContent, SecretOrText, Variable};
+use super::payload::Files;
+use crate::domain::{
+    Auth, Body, Content, Field, FileRef, PartContent, RequestContent, SecretOrText, Variable,
+};
 use crate::secrets::Vault;
-use crate::{Error, Result, library};
+use crate::{Error, Result, files, library};
 use rusqlite::Connection;
 use serde::Serialize;
 use ts_rs::TS;
@@ -15,6 +18,7 @@ pub struct Resolved {
     pub content: RequestContent,
     /// Values that must not be stored or shown.
     pub secrets: Vec<String>,
+    pub files: Files,
 }
 
 /// Where a request gets its variables and default headers from.
@@ -62,7 +66,24 @@ pub fn resolve(
     if !content.settings.literal_body {
         resolver.body(&mut content.body)?;
     }
-    Ok(Resolved { content, secrets: resolver.secrets })
+    let used: Vec<&FileRef> = match &content.body {
+        Body::Binary { file } => vec![file],
+        Body::Multipart { parts } => parts
+            .iter()
+            .filter_map(|part| match &part.content {
+                PartContent::File { file } if part.enabled => Some(file),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let mut files = Files::new();
+    for file in used {
+        if let Some(source) = files::source(connection, file.asset_id)? {
+            files.insert(file.asset_id, source);
+        }
+    }
+    Ok(Resolved { content, secrets: resolver.secrets, files })
 }
 
 /// Headers of the project that the request neither has itself nor switched off.

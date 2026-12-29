@@ -168,7 +168,7 @@ fn base_string(request: &Prepared, own: &[(&str, &str)]) -> String {
     let is_form = request.headers.get("content-type").is_some_and(|value| {
         value.as_bytes().to_ascii_lowercase().starts_with(b"application/x-www-form-urlencoded")
     });
-    if let Some(body) = request.body.as_ref().filter(|_| is_form) {
+    if let Some(body) = request.body.as_ref().filter(|_| is_form).and_then(|body| body.bytes()) {
         parameters.extend(pairs(body));
     }
     parameters.extend(own.iter().map(|(name, value)| (name.to_string(), value.to_string())));
@@ -196,11 +196,12 @@ fn encode(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::domain::RequestContent;
+    use crate::http::payload::{Files, Payload};
     use crate::http::prepare::prepare;
     use jsonwebtoken::{DecodingKey, Validation};
 
     fn request(url: &str) -> Prepared {
-        prepare(&RequestContent { url: url.into(), ..Default::default() }).unwrap()
+        prepare(&RequestContent { url: url.into(), ..Default::default() }, &Files::new()).unwrap()
     }
     fn text(text: &str) -> SecretOrText {
         SecretOrText::Text(text.into())
@@ -236,7 +237,12 @@ mod tests {
         let mut request = request("http://EXAMPLE.COM:80/request?b5=%3D%253D&a3=a&c%40=&a2=r%20b");
         request.method = reqwest::Method::POST;
         request.headers.insert("content-type", "application/x-www-form-urlencoded".parse().unwrap());
-        request.body = Some(b"c2&a3=2+q".to_vec());
+        let body = crate::domain::Body::Text {
+            syntax: crate::domain::TextSyntax::Raw,
+            media_type: None,
+            text: crate::domain::TextLines(vec!["c2&a3=2+q".into()]),
+        };
+        request.body = Payload::new(&body, &Files::new()).unwrap().map(|(payload, _)| payload);
         let own = [
             ("oauth_consumer_key", "9djdj82h48djs9d2"),
             ("oauth_token", "kkk9d7dh3k39sjv7"),

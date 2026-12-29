@@ -2,11 +2,12 @@
 
 use apioteam_core::ErrorInfo;
 use apioteam_core::app::{App, DatabaseInfo, MovedDatabase};
-use apioteam_core::domain::{Content, RequestContent};
-use apioteam_core::http::{self, BodyView, DefaultHeader, Scope, SignInStep, TokenStatus};
+use apioteam_core::domain::{Content, FileRef, RequestContent};
+use apioteam_core::files::{self, FileInfo};
+use apioteam_core::http::{self, BodyView, DefaultHeader, Progress, Scope, SignInStep, TokenStatus};
 use apioteam_core::library::{self, Action, Applied, OpenTabs, TrashItem, TreeNode};
 use apioteam_core::preferences::Preferences;
-use apioteam_core::responses::{self, HistoryPage, HistoryPosition, ResponseInfo};
+use apioteam_core::responses::{self, HistoryPage, HistoryPosition, ResponseInfo, Storage};
 use apioteam_core::secrets::Protected;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -120,14 +121,13 @@ pub async fn default_headers(
     Ok(app.read(move |db| http::added_headers(db, &vault, id, &content)).await?)
 }
 
-/// `progress` receives the number of body bytes so far.
 #[tauri::command]
 pub async fn send_request(
     app: State<'_, AppState>,
     id: Uuid,
-    progress: Channel<u64>,
+    progress: Channel<Progress>,
 ) -> Result<ResponseInfo> {
-    let report = move |bytes| drop(progress.send(bytes));
+    let report = move |state| drop(progress.send(state));
     Ok(http::send(&app, id, report).await?)
 }
 
@@ -146,8 +146,8 @@ pub async fn response_history(
 }
 
 #[tauri::command]
-pub async fn view_response(app: State<'_, AppState>, id: Uuid) -> Result<BodyView> {
-    Ok(app.read(move |db| http::view(db, id)).await?)
+pub async fn view_response(app: State<'_, AppState>, id: Uuid, offset: u64, whole: bool) -> Result<BodyView> {
+    Ok(app.read(move |db| http::view(db, id, offset, whole)).await?)
 }
 
 /// The user chose `path` in a dialog, which also asked before replacing a file.
@@ -208,4 +208,86 @@ pub async fn sign_in(app: State<'_, AppState>, id: Uuid, steps: Channel<SignInSt
 pub async fn forget_token(app: State<'_, AppState>, id: Uuid) -> Result<()> {
     let vault = app.vault();
     Ok(app.write(move |db, _| http::forget_token(db, &vault, id)).await?)
+}
+
+/// The user chose `path` in a dialog or dropped the file.
+#[tauri::command]
+pub async fn add_file(
+    app: State<'_, AppState>,
+    request: Uuid,
+    path: PathBuf,
+    copy: Option<bool>,
+) -> Result<FileRef> {
+    Ok(files::add(&app, request, path, copy).await?)
+}
+
+/// A file that was written in the HEX editor.
+#[tauri::command]
+pub async fn add_file_bytes(
+    app: State<'_, AppState>,
+    request: Uuid,
+    name: String,
+    media_type: Option<String>,
+    data: Vec<u8>,
+) -> Result<FileRef> {
+    Ok(files::store(&app, request, name, media_type, std::io::Cursor::new(data)).await?)
+}
+
+/// Nothing, if this computer does not have the file.
+#[tauri::command]
+pub async fn file_info(app: State<'_, AppState>, id: Uuid) -> Result<Option<FileInfo>> {
+    Ok(app.read(move |db| files::info(db, id)).await?)
+}
+
+/// The most the HEX view asks for at once.
+const MAX_READ: usize = 1024 * 1024;
+
+#[tauri::command]
+pub async fn read_file(
+    app: State<'_, AppState>,
+    id: Uuid,
+    offset: u64,
+    length: usize,
+) -> Result<tauri::ipc::Response> {
+    let data = app.read(move |db| files::read(db, id, offset, length.min(MAX_READ))).await?;
+    Ok(tauri::ipc::Response::new(data))
+}
+
+#[tauri::command]
+pub async fn read_response(
+    app: State<'_, AppState>,
+    id: Uuid,
+    offset: u64,
+    length: usize,
+) -> Result<tauri::ipc::Response> {
+    let data = app.read(move |db| responses::read_body(db, id, offset, length.min(MAX_READ))).await?;
+    Ok(tauri::ipc::Response::new(data))
+}
+
+#[tauri::command]
+pub async fn saved_responses(app: State<'_, AppState>, request: Uuid) -> Result<Vec<ResponseInfo>> {
+    Ok(app.read(move |db| responses::saved(db, request)).await?)
+}
+
+/// Keeps a response under a name, or returns it to the history.
+#[tauri::command]
+pub async fn name_response(app: State<'_, AppState>, id: Uuid, name: Option<String>) -> Result<ResponseInfo> {
+    Ok(app.write(move |db, _| responses::set_name(db, id, name.as_deref())).await?)
+}
+
+#[tauri::command]
+pub async fn storage(app: State<'_, AppState>) -> Result<Storage> {
+    Ok(app.read(responses::storage).await?)
+}
+
+/// Removes history entries older than `before`, in milliseconds since 1970.
+#[tauri::command]
+pub async fn delete_history(app: State<'_, AppState>, before: i64) -> Result<()> {
+    Ok(app.write(move |db, _| responses::delete_older(db, before)).await?)
+}
+
+/// Gives unused space in the file back to the disk.
+#[tauri::command]
+pub async fn compact_database(app: State<'_, AppState>) -> Result<()> {
+    Ok(app.database().await?.compact().await?)
 }

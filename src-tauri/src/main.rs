@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod content;
 mod folders;
 
 use apioteam_core::app::App;
@@ -49,7 +50,18 @@ fn main() {
             commands::token_status,
             commands::sign_in,
             commands::forget_token,
+            commands::add_file,
+            commands::add_file_bytes,
+            commands::file_info,
+            commands::read_file,
+            commands::read_response,
+            commands::saved_responses,
+            commands::name_response,
+            commands::storage,
+            commands::delete_history,
+            commands::compact_database,
         ])
+        .register_asynchronous_uri_scheme_protocol("content", content::serve)
         .setup(|app| {
             let folders = folders::choose(app.handle())?;
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())

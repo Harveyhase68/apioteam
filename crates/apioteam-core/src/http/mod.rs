@@ -2,6 +2,7 @@
 
 mod auth;
 mod oauth2;
+mod payload;
 mod prepare;
 mod resolve;
 mod view;
@@ -10,12 +11,13 @@ pub use auth::JWT_ALGORITHMS;
 pub use oauth2::{SignInStep, TokenStatus};
 pub use prepare::{DefaultHeader, DefaultHeaderState, HeaderSource};
 pub use resolve::{Scope, is_variable, scope};
-pub use view::{BodyKind, BodyView, view};
+pub use view::{BodyKind, BodyView, image, page, view};
 
 use crate::app::App;
+use crate::bodies::{self, CHUNK_SIZE};
 use crate::db::{Database, location};
 use crate::domain::{Auth, Outcome, Redirect, RequestContent, SentRequest, Timing, now, to_millis};
-use crate::responses::{self, CHUNK_SIZE, ResponseInfo};
+use crate::responses::{self, ResponseInfo};
 use crate::secrets::Vault;
 use crate::{Error, Result, library};
 use async_compression::tokio::bufread::{BrotliDecoder, GzipDecoder, ZlibDecoder, ZstdDecoder};
@@ -25,6 +27,7 @@ use reqwest::header::{self, HeaderMap, HeaderValue};
 use reqwest::{Client, Method, StatusCode, Url, Version, redirect::Policy};
 use resolve::Resolved;
 use rusqlite::Connection;
+use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -32,6 +35,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufRead, AsyncRead, AsyncReadExt, BufReader};
 use tokio::sync::watch;
 use tokio_util::io::StreamReader;
+use ts_rs::TS;
 use uuid::Uuid;
 
 const MAX_REDIRECTS: usize = 10;
@@ -40,6 +44,17 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const BATCH: usize = 16 * CHUNK_SIZE;
 /// Receiving stops before the disk is full.
 const DISK_RESERVE: u64 = 256 * 1024 * 1024;
+
+/// How far a request is, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "http.ts")]
+pub struct Progress {
+    /// Of files; other bodies are not counted.
+    #[ts(type = "number")]
+    pub sent: u64,
+    #[ts(type = "number")]
+    pub received: u64,
+}
 
 /// Connections and running requests.
 #[derive(Default)]
@@ -122,7 +137,7 @@ pub fn added_headers(
 ) -> Result<Vec<DefaultHeader>> {
     let scope = scope(connection, request)?;
     let resolved = resolve::resolve(connection, vault, &scope, content).ok();
-    Ok(prepare::added_headers(&scope, content, resolved.as_ref().map(|resolved| &resolved.content)))
+    Ok(prepare::added_headers(&scope, content, resolved.as_ref()))
 }
 
 /// Whether there is an OAuth 2.0 token for the settings of a request.
@@ -164,24 +179,23 @@ pub async fn sign_in(app: &App, request: Uuid, show: impl Fn(SignInStep) + Send)
     }
 }
 
-/// Sends the request as it is shown, including unsaved edits. `progress`
-/// receives the number of body bytes so far.
+/// Sends the request as it is shown, including unsaved edits.
 ///
 /// Failures of the network are results and part of the history. An error means
 /// that nothing was sent or that storing failed.
-pub async fn send(app: &App, request: Uuid, progress: impl Fn(u64) + Send) -> Result<ResponseInfo> {
+pub async fn send(app: &App, request: Uuid, progress: impl Fn(Progress) + Send) -> Result<ResponseInfo> {
     // Also keeps the database from being moved in the meantime.
     let database = app.database().await?;
     let running = Running::start(&app.http, request)?;
     let vault = app.vault();
-    let Resolved { content, mut secrets } = database
+    let Resolved { content, mut secrets, files } = database
         .read(move |db| {
             let content = library::request(db, request)?.content;
             resolve::resolve(db, &vault, &scope(db, request)?, &content)
         })
         .await?;
     let client = app.http.client(content.settings.verify_tls.unwrap_or(true))?;
-    let mut prepared = prepare(&content)?;
+    let mut prepared = prepare(&content, &files)?;
     let token = match content.auth {
         Auth::OAuth2 { .. } => tokio::select! {
             token = oauth2::token(app, &client, &content.auth) => Some(token?),
@@ -212,6 +226,7 @@ pub async fn send(app: &App, request: Uuid, progress: impl Fn(u64) + Send) -> Re
     let mut info = ResponseInfo {
         id: Uuid::now_v7(),
         request_id: request,
+        name: None,
         outcome: Outcome::Failed,
         error: None,
         status: None,
@@ -231,10 +246,19 @@ pub async fn send(app: &App, request: Uuid, progress: impl Fn(u64) + Send) -> Re
     };
 
     let mut sent = info.sent.clone();
-    let exchange = exchange(&client, prepared, &content, &redactor, &mut sent);
+    let uploaded = Arc::new(AtomicU64::new(0));
+    let upload = Upload { database: database.path().into(), sent: Arc::clone(&uploaded) };
+    let report = async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            progress(Progress { sent: uploaded.load(Ordering::Relaxed), received: 0 });
+        }
+    };
+    let exchange = exchange(&client, prepared, &content, &redactor, &upload, &mut sent);
     let answer = tokio::select! {
         answer = exchange => answer.map_err(|error| (Outcome::Failed, error)),
         stopped = &mut interrupted => Err(stopped),
+        () = report => Err((Outcome::Failed, String::new())), // Never ends.
     };
     info.sent = sent;
     let elapsed = || started.elapsed().as_micros() as u64;
@@ -298,7 +322,8 @@ pub async fn send(app: &App, request: Uuid, progress: impl Fn(u64) + Send) -> Re
         }
         if reported.elapsed() > Duration::from_millis(100) {
             reported = Instant::now();
-            progress(writer.size + buffer.len() as u64);
+            let received = writer.size + buffer.len() as u64;
+            progress(Progress { sent: uploaded.load(Ordering::Relaxed), received });
         }
     };
     writer.write(buffer).await?;
@@ -312,10 +337,17 @@ pub async fn send(app: &App, request: Uuid, progress: impl Fn(u64) + Send) -> Re
     info.timing.total_us = elapsed();
     info.wire_size = wire.load(Ordering::Relaxed) as i64;
     info.body_size = writer.size as i64;
-    let hash = format!("blake3:{}", writer.hash.finalize());
+    let hash = bodies::hash_text(&writer.hash);
     let stored = info.clone();
     database.write(move |db| responses::finish(db, &stored, body, &hash)).await?;
     Ok(info)
+}
+
+/// What is needed to read files while they are sent.
+struct Upload {
+    database: std::path::PathBuf,
+    /// Bytes of files that were read so far.
+    sent: Arc<AtomicU64>,
 }
 
 struct BodyWriter<'a> {
@@ -335,7 +367,7 @@ impl BodyWriter<'_> {
         self.size += data.len() as u64;
         let (body, first) = (self.body, self.chunks);
         self.chunks += data.len().div_ceil(CHUNK_SIZE) as i64;
-        self.database.write(move |db| responses::append(db, body, first, &data)).await
+        self.database.write(move |db| bodies::append(db, body, first, &data)).await
     }
 }
 
@@ -346,6 +378,7 @@ async fn exchange(
     mut request: Prepared,
     content: &RequestContent,
     redactor: &Redactor,
+    upload: &Upload,
     sent: &mut SentRequest,
 ) -> std::result::Result<reqwest::Response, String> {
     let follow = content.settings.follow_redirects.unwrap_or(true);
@@ -353,7 +386,10 @@ async fn exchange(
         let mut builder =
             client.request(request.method.clone(), request.url.clone()).headers(request.headers.clone());
         if let Some(body) = &request.body {
-            builder = builder.body(body.clone());
+            if body.bytes().is_none() && !request.headers.contains_key(header::CONTENT_LENGTH) {
+                builder = builder.header(header::CONTENT_LENGTH, body.size());
+            }
+            builder = builder.body(body.stream(upload.database.clone(), &upload.sent));
         }
         let built = builder.build().map_err(|error| describe(&error))?;
         sent.method = built.method().to_string();
@@ -383,7 +419,7 @@ fn complete_headers(request: &Prepared, headers: &HeaderMap) -> HeaderMap {
         }
     };
     add(header::HOST, host(&request.url));
-    add(header::CONTENT_LENGTH, request.body.as_ref().map(|body| body.len().to_string()));
+    add(header::CONTENT_LENGTH, request.body.as_ref().map(|body| body.size().to_string()));
     for (name, value) in headers {
         all.append(name, value.clone());
     }
