@@ -73,6 +73,10 @@ Measured with `examples/measure.rs` on a desktop computer: 5 GB received and sto
 **Exit:** the four guarantees in [05](05-synchronization.md) hold over at least 100,000 simulated runs. Two real computers sync through a NAS and
 through GitHub, including interruption during upload.
 
+100,000 simulated runs passed on 2026-12-29 (seeds 7000000 to 7099999, all four kinds of storage). Earlier long runs found rare cases in which
+a saved change was lost, all of them after an item moved to another project or in folders that another program copies; each is fixed and has a
+test. The runs with two real computers, a real NAS and real accounts are still to be done.
+
 ## Phase 7 – Cloud providers (folders done, direct access open)
 
 *Needs D6, and registered OAuth apps.*
