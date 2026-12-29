@@ -11,7 +11,11 @@ use crate::repository::kind_name;
 use crate::{Error, Result};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
+use tokio::io::AsyncWrite;
 use uuid::Uuid;
 
 const MAX_JSON: u64 = 64 * 1024 * 1024;
@@ -141,14 +145,39 @@ pub fn project_of_path(path: &RepoPath) -> Option<Uuid> {
     (parts.next() == Some("projects")).then(|| parts.next())?.and_then(|id| Uuid::parse_str(id).ok())
 }
 
-async fn fetch(provider: &dyn StorageProvider, entry: &RemoteEntry) -> Result<Vec<u8>> {
-    if entry.size > MAX_JSON {
-        let reason = "it is too large".into();
-        return Err(Error::InvalidFile { path: entry.path.to_string(), reason });
+/// Not every service says how large a file is, so the limit also holds while reading.
+struct Bounded {
+    bytes: Vec<u8>,
+    exceeded: bool,
+}
+
+impl AsyncWrite for Bounded {
+    fn poll_write(mut self: Pin<&mut Self>, _: &mut Context<'_>, part: &[u8]) -> Poll<io::Result<usize>> {
+        if (self.bytes.len() + part.len()) as u64 > MAX_JSON {
+            self.exceeded = true;
+            return Poll::Ready(Err(io::ErrorKind::FileTooLarge.into()));
+        }
+        self.bytes.extend_from_slice(part);
+        Poll::Ready(Ok(part.len()))
     }
-    let mut bytes = Vec::new();
-    provider.read(entry, &mut bytes).await?;
-    Ok(bytes)
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+async fn fetch(provider: &dyn StorageProvider, entry: &RemoteEntry) -> Result<Vec<u8>> {
+    let mut target = Bounded { bytes: Vec::new(), exceeded: entry.size > MAX_JSON };
+    if !target.exceeded {
+        let result = provider.read(entry, &mut target).await;
+        if !target.exceeded {
+            result?;
+            return Ok(target.bytes);
+        }
+    }
+    Err(Error::InvalidFile { path: entry.path.to_string(), reason: "it is too large".into() })
 }
 
 fn parse(path: &RepoPath, kind: ObjectKind, id: Uuid, bytes: &[u8]) -> Result<RemoteItem> {
@@ -362,6 +391,37 @@ impl Remote {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Like a service that does not say how large its files are.
+    struct Endless;
+
+    #[async_trait::async_trait]
+    impl StorageProvider for Endless {
+        fn guarantees(&self) -> Guarantees {
+            unreachable!()
+        }
+        async fn version(&self) -> super::super::provider::Result<Option<Version>> {
+            unreachable!()
+        }
+        async fn list(&self) -> super::super::provider::Result<Listing> {
+            unreachable!()
+        }
+        async fn read(&self, _: &RemoteEntry, target: Target<'_>) -> super::super::provider::Result<()> {
+            loop {
+                tokio::io::AsyncWriteExt::write_all(target, &[b' '; 1 << 20]).await?;
+            }
+        }
+        async fn commit(&self, _: ChangeSet) -> super::super::provider::Result<CommitOutcome> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn endless_files_are_refused() {
+        let path = RepoPath::new(MANIFEST).unwrap();
+        let entry = RemoteEntry { path, version: Version(String::new()), size: 0 };
+        assert!(matches!(fetch(&Endless, &entry).await, Err(Error::InvalidFile { .. })));
+    }
 
     #[test]
     fn paths_say_what_a_file_is() {

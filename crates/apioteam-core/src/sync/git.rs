@@ -20,6 +20,8 @@ use tokio::io::AsyncWriteExt;
 const SINGLE_READS: usize = 100;
 /// Texts are sent together in parts of this size.
 const PART: usize = 4_000_000;
+/// Larger files are read on their own, piece by piece.
+const MAX_ARCHIVED: u64 = 100_000_000;
 const README: &str = "# ApiOTeam repository\n\nThis branch is written by \
     [ApiOTeam](https://github.com/Harveyhase68/apioteam). Every synchronization is one commit.\n";
 
@@ -139,7 +141,7 @@ impl Rest {
         };
         let Ok(mut file) = archive.by_name(&name) else { return Ok(None) };
         let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
+        file.by_ref().take(MAX_ARCHIVED).read_to_end(&mut bytes)?;
         // Attributes of the repository can change what is in archives.
         Ok((blob_id(&bytes) == entry.version.0).then_some(bytes))
     }
