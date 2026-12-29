@@ -221,7 +221,7 @@ test("quitting asks only about requests edited since the start", async () => {
 test("a shortcut can be changed, and a double use is pointed out", async () => {
   await start(open);
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
-  await userEvent.click(await screen.findByRole("button", { name: "Change shortcut for Save" }));
+  await userEvent.click(await screen.findByRole("button", { name: /^Change shortcut for Save,/ }));
   await userEvent.keyboard("{Control>}w{/Control}");
   expect(await screen.findAllByText("Used more than once")).toHaveLength(2);
   expect(tabNames()).toContain("Settings");
