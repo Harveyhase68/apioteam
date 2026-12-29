@@ -62,7 +62,7 @@ Measured with `examples/measure.rs` on a desktop computer: 5 GB received and sto
 
 **Exit:** export, import and export again produce identical files. Damaged and hostile files are rejected without changing the database.
 
-## Phase 6 – Synchronization
+## Phase 6 – Synchronization (implemented, not yet tried with real accounts)
 
 *Needs D9 for GitHub and GitLab sign-in; tokens work without it.*
 
@@ -73,7 +73,7 @@ Measured with `examples/measure.rs` on a desktop computer: 5 GB received and sto
 **Exit:** the four guarantees in [05](05-synchronization.md) hold over at least 100,000 simulated runs. Two real computers sync through a NAS and
 through GitHub, including interruption during upload.
 
-## Phase 7 – Cloud providers
+## Phase 7 – Cloud providers (folders done, direct access open)
 
 *Needs D6, and registered OAuth apps.*
 
@@ -88,11 +88,15 @@ through GitHub, including interruption during upload.
 
 - Performance measurements, dependency and license audit (`cargo deny` in CI), [user guide](../user-guide.md), [security](../../SECURITY.md)
 - Accessibility: checked with axe in both themes; a test with real screen readers is still to be done
-- Windows installer and portable build, then Linux and macOS packages
+- Windows installer and portable build, Linux and macOS packages – built by `release.yml`. The Linux and macOS packages have not been
+  tried by hand
 - Release automation with GitHub Actions and checksums; a tag creates a draft release. Code signing if decided
 
 **Exit:** a clean Windows machine can install, use and remove the app. The portable build writes nothing outside its folder, except for
 secrets in the OS credential store.
+
+`scripts/check-windows-packages.ps1` checks this on a clean CI machine for the installer, and for the application data folders of the portable
+build.
 
 ## Working rules
 

@@ -379,3 +379,33 @@ async fn tokens_are_encrypted_and_removed() {
     let report = synchronize(&one.app, again, true).await.unwrap();
     assert_eq!((report.conflicts, report.sent, report.received), (0, 0, 0));
 }
+
+#[tokio::test]
+async fn a_change_stays_if_the_item_was_moved_elsewhere() {
+    let folder = tempfile::tempdir().unwrap();
+    let place = Place::Folder { path: folder.path().to_string_lossy().into_owned(), copied: true };
+    let (one, two) = (Computer::new(&place).await, Computer::new(&place).await);
+    let [project, _, request] = one.project().await;
+    let other = one.create(ObjectKind::Project, None, "Second").await;
+    assign_project(&one.app, other, Some(one.repository)).await.unwrap();
+    let target = one.create(ObjectKind::Collection, Some(other), "Archive").await;
+    one.sync().await;
+    let file = |project: Uuid| folder.path().join(format!("projects/{project}/requests/{request}.json"));
+    let before = std::fs::read_to_string(file(project)).unwrap();
+    one.edit(request, "https://example.com/changed").await;
+    one.sync().await;
+    two.sync().await;
+
+    // A third computer moved the version before, and both files arrive.
+    let mut moved: serde_json::Value = serde_json::from_str(&before).unwrap();
+    moved["collection_id"] = target.to_string().into();
+    moved["revision"] = 50.into();
+    std::fs::create_dir_all(file(other).parent().unwrap()).unwrap();
+    std::fs::write(file(other), moved.to_string()).unwrap();
+
+    two.sync().await;
+    assert_eq!(two.request(request).await.url, "https://example.com/1");
+    let kept = "SELECT count(*) FROM request WHERE deleted = 1 AND definition LIKE '%/changed%'";
+    assert_eq!(two.read(move |db| Ok(db.query_row(kept, [], |row| row.get::<_, i64>(0))?)).await, 1);
+    assert!(file(other).exists() && !file(project).exists());
+}

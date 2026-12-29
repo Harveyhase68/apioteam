@@ -43,8 +43,8 @@ pub struct Remote {
     pub dead: BTreeMap<Uuid, Option<Tombstone>>,
     /// Files of deleted objects that are still there.
     pub leftovers: Vec<RepoPath>,
-    /// Other versions of an object, which a program that copies files between
-    /// computers puts next to it, like `<UUID> 2.json`.
+    /// Other versions of an object. A program that copies files between computers
+    /// puts them next to it, like `<UUID> 2.json`, or they are in another project.
     pub copies: Vec<(Uuid, RemoteItem)>,
     /// Files that cannot be understood. They are left alone.
     pub unreadable: BTreeSet<Uuid>,
@@ -339,7 +339,12 @@ pub async fn read(provider: &dyn StorageProvider, listing: Listing, state: &Stat
             } else {
                 (item, other)
             };
-            first.paths.extend(second.paths);
+            if provider.guarantees().copied && second.hash != first.hash {
+                // Changed on one computer and moved to another project on another one.
+                remote.copies.push((id, second));
+            } else {
+                first.paths.extend(second.paths);
+            }
             item = first;
         }
         items.insert(id, item);

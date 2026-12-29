@@ -7,7 +7,6 @@ use async_trait::async_trait;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 
 pub struct FolderStore {
@@ -207,12 +206,41 @@ impl FileStore for FolderStore {
         blocking(move || write(&root, &path, &contents, &condition)).await
     }
 
-    async fn delete(&self, path: &RepoPath) -> Result<()> {
-        let full = Arc::new(self.root.join(path.as_str()));
-        blocking(move || match fs::remove_file(&*full) {
-            Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
+    async fn delete(&self, path: &RepoPath, expected: &Version) -> Result<bool> {
+        let (full, path, expected) =
+            (self.root.join(path.as_str()), path.as_str().to_owned(), expected.clone());
+        blocking(move || {
+            if version(&full, &path)?.is_some_and(|(found, _)| found != expected) {
+                return Ok(false);
+            }
+            match fs::remove_file(&full) {
+                Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
+                _ => Ok(true),
+            }
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_deletes_the_version_it_knows() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = FolderStore::new(folder.path().into(), true);
+        let path = RepoPath::new("projects/a.json").unwrap();
+        let write = |text: &str, condition| {
+            let contents = Contents::Bytes(std::sync::Arc::new(text.into()));
+            let (store, path) = (&store, &path);
+            async move { store.write(path, &contents, condition).await.unwrap().unwrap() }
+        };
+        let old = write("old", Condition::Missing).await;
+        let new = write("new", Condition::Is(old.clone())).await;
+        assert!(!store.delete(&path, &old).await.unwrap());
+        assert!(folder.path().join("projects/a.json").exists());
+        assert!(store.delete(&path, &new).await.unwrap());
+        assert!(!folder.path().join("projects/a.json").exists());
     }
 }

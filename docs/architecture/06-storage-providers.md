@@ -70,6 +70,9 @@ the way these services are supported today. Files arrive one by one and in any o
 - The version of the remote covers all files, not only the manifest, because the manifest can arrive before the files it describes.
 - Conflict copies such as `<UUID> 2.json`, `<UUID>-COMPUTER.json` or `<UUID> (conflicted copy).json` are recognised. Their version goes to
   the trash, unless it is known anyway, and the file is removed. Copies of index files, tombstones and the manifest are removed.
+- An item that was changed on one computer and moved to another project on another one has two files at different places. The one that is
+  not used is treated like a conflict copy.
+- Files are only deleted in the version that was read, because a newer one can arrive in between.
 - If the program kept an older manifest, the client compares everything again instead of asking the user.
 - Files that iCloud has not downloaded yet stop the sync. OneDrive and others download them when they are read.
 

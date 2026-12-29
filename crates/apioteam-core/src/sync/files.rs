@@ -61,8 +61,8 @@ pub trait FileStore: Send + Sync {
         contents: &Contents,
         condition: Condition,
     ) -> Result<Option<Version>>;
-    /// Deleting a missing file is no error.
-    async fn delete(&self, path: &RepoPath) -> Result<()>;
+    /// Deletes this version. `false` if there is another one by now; a missing file is no error.
+    async fn delete(&self, path: &RepoPath, version: &Version) -> Result<bool>;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -179,10 +179,10 @@ impl<S: FileStore> FileProvider<S> {
 
     async fn release(&self, held: &Held) -> Result<()> {
         let path = lock_path(self.0.copied(), held.lock.client_id)?;
-        if let Some((_, bytes)) = self.small(&path).await?
+        if let Some((version, bytes)) = self.small(&path).await?
             && decode::<Lock>(LOCK, "lock", &bytes).is_ok_and(|lock| lock.id == held.lock.id)
         {
-            self.0.delete(&path).await?;
+            self.0.delete(&path, &version).await?;
         }
         Ok(())
     }
@@ -220,7 +220,10 @@ impl<S: FileStore> FileProvider<S> {
             files.push((path.clone(), version));
         }
         for path in &changes.delete {
-            self.guarded(held, self.0.delete(path)).await?;
+            let Some(version) = known.get(path) else { continue };
+            if !self.guarded(held, self.0.delete(path, version)).await? {
+                return Ok(CommitOutcome::Stale);
+            }
         }
         // Proves that the lock is still ours.
         self.renew(held).await?;

@@ -2,7 +2,8 @@
 //! the guarantees of `docs/architecture/05-synchronization.md`.
 //!
 //! `SYNC_RUNS=100000 cargo test --release simulated` runs it at length, and
-//! `SYNC_SEED=7` repeats one run and shows what happened.
+//! `SYNC_SEED=7` repeats one run and shows what happened. `SYNC_SERVICE=Copied`
+//! only simulates that service.
 
 use super::conflicts::{ConflictReason, Resolution, conflicts, resolve};
 use super::engine::{Store, SyncReport, run};
@@ -256,13 +257,17 @@ impl FileStore for Link {
         if matches!(fault, Fault::After) { Self::lost() } else { Ok(Some(version)) }
     }
 
-    async fn delete(&self, path: &RepoPath) -> R<()> {
+    async fn delete(&self, path: &RepoPath, version: &Version) -> R<bool> {
         let (fault, _) = self.trouble().await;
         if matches!(fault, Fault::Before) {
             return Self::lost();
         }
-        self.remote.lock().unwrap().files.remove(path);
-        if matches!(fault, Fault::After) { Self::lost() } else { Ok(()) }
+        let mut remote = self.remote.lock().unwrap();
+        if remote.files.get(path).is_some_and(|(found, _)| found != version) {
+            return Ok(false);
+        }
+        remote.files.remove(path);
+        if matches!(fault, Fault::After) { Self::lost() } else { Ok(true) }
     }
 }
 
@@ -384,8 +389,11 @@ struct World {
 impl World {
     fn new(seed: u64, template: &Connection) -> Self {
         let mut random = Random(seed);
-        let service =
-            [Service::Atomic, Service::Exclusive, Service::BestEffort, Service::Copied][random.below(4)];
+        let services = [Service::Atomic, Service::Exclusive, Service::BestEffort, Service::Copied];
+        let mut service = services[random.below(4)];
+        if let Ok(only) = std::env::var("SYNC_SERVICE") {
+            service = services.into_iter().find(|service| format!("{service:?}") == only).unwrap();
+        }
         let faults = random.chance(80);
         let new_remote = |random: &mut Random| {
             let random = Random(random.next());
@@ -536,7 +544,7 @@ impl World {
         let content = RequestContent { url: self.mark(&old.url), ..old };
         self.note(|| format!("client {index}: edit {id} commit={commit} {}", content.url));
         let client = &self.clients[index];
-        let db = client.db.lock().unwrap();
+        let mut db = client.db.lock().unwrap();
         library::save_draft(&db, id, &content).unwrap();
         if commit {
             match library::commit(&db, client.id, id) {
@@ -548,7 +556,13 @@ impl World {
                         2 => Resolution::Both,
                         _ => Resolution::Merge { theirs: Vec::new() },
                     };
-                    resolve(&db, client.id, id, &choice).unwrap();
+                    let transaction = db.transaction().unwrap();
+                    match resolve(&transaction, client.id, id, &choice) {
+                        Ok(()) => transaction.commit().unwrap(),
+                        // Something else has to be decided first. The draft stays.
+                        Err(Error::ParentDeleted(_) | Error::NotFound | Error::InvalidPlace) => {}
+                        Err(error) => panic!("{choice:?}: {error}"),
+                    }
                 }
                 Err(error) => panic!("{error}"),
             }

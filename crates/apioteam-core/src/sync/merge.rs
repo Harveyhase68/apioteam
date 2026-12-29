@@ -490,12 +490,20 @@ fn execute(
                 continue;
             }
             object.meta_mut().revision = item.revision;
-            if locals.contains_key(id) {
+            if let Some(local) = locals.get(id) {
                 let ours = state.bases.get(id).and_then(|base| base.pushed.as_ref());
-                if !guarantees.exclusive
-                    && ours.is_some_and(|pushed| pushed.at > to_millis(now()) - UNSETTLED_MILLIS)
-                {
-                    // It is not certain that the other side knew our version.
+                let limit = to_millis(now()) - UNSETTLED_MILLIS;
+                let mut recent = ours.is_some_and(|pushed| pushed.at > limit);
+                if guarantees.copied && !recent {
+                    // What was pushed is unknown after an older manifest replaced ours.
+                    let object = library::committed(connection, *id)?;
+                    let meta = object.meta();
+                    recent = meta.updated_by == client && to_millis(meta.updated_at) > limit;
+                }
+                let mut copies = remote.copies.iter().filter(|(copied, _)| copied == id);
+                let put_aside = copies.any(|(_, copy)| Some(&copy.hash) == local.hash.as_ref());
+                if !guarantees.exclusive && recent || put_aside {
+                    // It is not certain that the other side knew our version, or it certainly did not.
                     library::keep_in_trash(connection, client, *id)?;
                 }
                 library::overwrite(connection, &object)?;
