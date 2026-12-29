@@ -28,6 +28,16 @@ pub enum Error {
     BootstrapUnreadable { path: PathBuf, reason: String },
     #[error("An internal operation failed unexpectedly. No data was changed.")]
     Panicked,
+    #[error("This item no longer exists.")]
+    NotFound,
+    #[error("Enter a name.")]
+    NameMissing,
+    #[error("The item cannot be placed there.")]
+    InvalidPlace,
+    #[error("“{0}” is in the trash as well. Restore it first.")]
+    ParentDeleted(String),
+    #[error("The saved request changed while you were editing it. Your draft is kept.")]
+    DraftOutdated,
     #[error("Database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("File error: {0}")]
@@ -51,6 +61,11 @@ impl Error {
             Self::CopyDamaged(_) => "copy_damaged",
             Self::BootstrapUnreadable { .. } => "bootstrap_unreadable",
             Self::Panicked => "internal",
+            Self::NotFound => "not_found",
+            Self::NameMissing => "name_missing",
+            Self::InvalidPlace => "invalid_place",
+            Self::ParentDeleted(_) => "parent_deleted",
+            Self::DraftOutdated => "draft_outdated",
             Self::Sqlite(_) => "sqlite",
             Self::Io(_) => "io",
             Self::Json(_) => "json",

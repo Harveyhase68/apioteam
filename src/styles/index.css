@@ -14,7 +14,12 @@
   --accent: #8b2a63;
   --on-accent: #ffffff;
   --selected: #f1e2eb;
+  --hover: #e4e1e9;
   --danger: #b3261e;
+  --get: #1f7a4d;
+  --post: #2a62b8;
+  --put: #94610a;
+  --delete: #b3261e;
 }
 
 :root[data-theme="dark"] {
@@ -28,7 +33,12 @@
   --accent: #e291bd;
   --on-accent: #33101f;
   --selected: #45283a;
+  --hover: #322e3a;
   --danger: #ff9d94;
+  --get: #7fd1a4;
+  --post: #93b9f5;
+  --put: #e6bb6a;
+  --delete: #ff9d94;
 }
 
 @theme inline {
@@ -42,7 +52,12 @@
   --color-accent: var(--accent);
   --color-on-accent: var(--on-accent);
   --color-selected: var(--selected);
+  --color-hover: var(--hover);
   --color-danger: var(--danger);
+  --color-get: var(--get);
+  --color-post: var(--post);
+  --color-put: var(--put);
+  --color-delete: var(--delete);
   --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
 }
@@ -55,6 +70,10 @@
   }
   body {
     @apply bg-base font-sans text-[13px] leading-normal text-ink select-none;
+  }
+  input,
+  textarea {
+    @apply select-text placeholder:text-muted;
   }
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-accent;

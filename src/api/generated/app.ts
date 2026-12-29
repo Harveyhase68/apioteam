@@ -28,6 +28,14 @@ export type Preferences = { theme: Theme,
 /**
  * Panel group → panel → size in percent.
  */
-layouts: { [key in string]: { [key in string]: number } }, };
+layouts: { [key in string]: { [key in string]: number } }, 
+/**
+ * Projects and collections that are expanded in the tree.
+ */
+expanded: Array<string>, 
+/**
+ * Command → key combination, only where it differs from the default.
+ */
+shortcuts: { [key in string]: string }, };
 
 export type Theme = "system" | "light" | "dark";

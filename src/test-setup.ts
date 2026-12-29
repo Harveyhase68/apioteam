@@ -1,7 +1,13 @@
+import { clearMocks } from "@tauri-apps/api/mocks";
 import { cleanup } from "@testing-library/react";
 import { afterEach } from "vitest";
 
-afterEach(cleanup);
+afterEach(async () => {
+  // Unmounting still talks to the backend, a moment later.
+  cleanup();
+  await new Promise((resolve) => setTimeout(resolve));
+  clearMocks();
+});
 
 // Not implemented by jsdom.
 window.matchMedia = (query) =>
@@ -10,4 +16,7 @@ globalThis.ResizeObserver = class {
   observe() {}
   unobserve() {}
   disconnect() {}
+};
+HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+  this.open = true;
 };

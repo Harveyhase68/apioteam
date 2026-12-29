@@ -24,6 +24,17 @@ fn main() {
             commands::check_database,
             commands::get_preferences,
             commands::set_preferences,
+            commands::load_tree,
+            commands::apply_action,
+            commands::get_request,
+            commands::save_draft,
+            commands::commit_request,
+            commands::discard_draft,
+            commands::list_trash,
+            commands::empty_trash,
+            commands::get_open_tabs,
+            commands::set_open_tabs,
+            commands::flush_database,
         ])
         .setup(|app| {
             let folders = folders::choose(app.handle())?;

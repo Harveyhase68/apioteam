@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { MainWindow } from "./features/window/MainWindow";
 import { StartupProblem } from "./features/startup/StartupProblem";
-import { useApp } from "./state/app";
+import { NoticeArea } from "./components/Notice";
+import { useApp, type Status } from "./state/app";
 import { useTheme } from "./state/theme";
 
 export function App() {
@@ -13,6 +14,15 @@ export function App() {
     void start();
   }, [start]);
 
+  return (
+    <>
+      <Screen status={status} />
+      <NoticeArea />
+    </>
+  );
+}
+
+function Screen({ status }: { status: Status }) {
   switch (status.name) {
     case "opening":
       return null;

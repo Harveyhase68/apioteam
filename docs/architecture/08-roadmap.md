@@ -14,7 +14,7 @@ while the previous one has open data-loss bugs. No unfinished feature is shown i
 **Exit:** the app starts on all three systems. Killing it during writes loses no completed transaction. Moving the database keeps
 every row. Models survive a JSON round trip, including unknown fields.
 
-## Phase 2 – Project management
+## Phase 2 – Project management (implemented)
 
 - Create, rename, move, delete and restore projects, collections and requests
 - Tree, tabs, path selection, state markers, keyboard shortcuts
@@ -63,7 +63,7 @@ reach the application.
 *Needs D9 for GitHub and GitLab sign-in; tokens work without it.*
 
 1. Merge engine and in-memory provider with the simulator
-2. Local folder and NAS, lock, conflict view
+2. Local folder and NAS, lock, conflict view; restoring an item whose deletion was synchronized, as a copy with new UUIDs
 3. GitHub, then GitLab
 
 **Exit:** the four guarantees in [05](05-synchronization.md) hold over at least 100,000 simulated runs. Two real computers sync through a NAS and

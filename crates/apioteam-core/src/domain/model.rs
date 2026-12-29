@@ -42,12 +42,18 @@ pub struct Project {
     pub meta: ObjectMeta,
     pub name: String,
     #[serde(default)]
-    pub description: String,
-    #[serde(default)]
     pub sort_key: String,
-    #[serde(default)]
+    #[serde(flatten)]
+    pub content: ProjectContent,
+}
+
+/// The part of a project that is stored as its definition.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default)]
+#[ts(export, export_to = "domain.ts")]
+pub struct ProjectContent {
+    pub description: String,
     pub variables: Vec<Variable>,
-    #[serde(default)]
     pub settings: ProjectSettings,
     #[serde(flatten)]
     #[ts(skip)]
@@ -73,12 +79,18 @@ pub struct Collection {
     pub project_id: Uuid,
     pub name: String,
     #[serde(default)]
-    pub description: String,
-    #[serde(default)]
     pub sort_key: String,
-    #[serde(default)]
+    #[serde(flatten)]
+    pub content: CollectionContent,
+}
+
+/// The part of a collection that is stored as its definition.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default)]
+#[ts(export, export_to = "domain.ts")]
+pub struct CollectionContent {
+    pub description: String,
     pub variables: Vec<Variable>,
-    #[serde(default)]
     pub settings: CollectionSettings,
     #[serde(flatten)]
     #[ts(skip)]
@@ -115,23 +127,42 @@ pub struct Request {
     pub name: String,
     #[serde(default)]
     pub sort_key: String,
+    #[serde(flatten)]
+    pub content: RequestContent,
+}
+
+/// The part of a request that the user edits as a draft and commits.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default)]
+#[ts(export, export_to = "domain.ts")]
+pub struct RequestContent {
     /// A string, because custom methods are allowed.
     pub method: String,
     /// Without the query string, which is stored in `query`.
     pub url: String,
-    #[serde(default)]
     pub query: Vec<Field>,
-    #[serde(default)]
     pub headers: Vec<Field>,
-    #[serde(default)]
     pub auth: Auth,
-    #[serde(default)]
     pub body: Body,
-    #[serde(default)]
     pub settings: RequestSettings,
     #[serde(flatten)]
     #[ts(skip)]
     pub extra: Extra,
+}
+
+impl Default for RequestContent {
+    fn default() -> Self {
+        Self {
+            method: "GET".into(),
+            url: String::new(),
+            query: Vec::new(),
+            headers: Vec::new(),
+            auth: Auth::None,
+            body: Body::None,
+            settings: RequestSettings::default(),
+            extra: Extra::new(),
+        }
+    }
 }
 
 /// Header, query parameter or form field. Order and duplicates are preserved.
@@ -143,6 +174,7 @@ pub struct Field {
     pub value: Option<String>,
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(as = "Option<String>", optional)]
     pub description: String,
 }
 

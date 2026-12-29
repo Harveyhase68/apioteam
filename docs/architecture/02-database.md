@@ -12,8 +12,10 @@ The schema is in [migration 1](../../crates/apioteam-core/migrations/0001_initia
 - Edits are written to `draft` about 300 ms after the last keystroke, and on blur, tab change and exit.
 - **Commit** copies the draft into the object, raises `revision`, updates the hash and deletes the draft, in one
   transaction. If the content is unchanged, no revision is created.
-- Creating, renaming, moving and deleting in the tree are committed immediately. They are single deliberate actions
-  and can be undone.
+- Creating projects and collections, and renaming, moving, sorting and deleting anything in the tree, is committed
+  immediately. These are single deliberate actions and can be undone.
+- A new request stays "New" (`revision = 0`) until it is saved for the first time, so an empty request is never
+  synchronized.
 - If sync changes an object that has a draft, `draft.base_revision` no longer matches. The draft is kept and
   committing it opens the conflict view.
 

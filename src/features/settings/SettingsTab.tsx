@@ -1,6 +1,7 @@
 import type { DatabaseInfo, Theme } from "../../api";
 import { Button } from "../../components/Button";
 import { useApp } from "../../state/app";
+import { ShortcutSettings } from "./ShortcutSettings";
 
 const themes: { value: Theme; label: string }[] = [
   { value: "system", label: "Same as system" },
@@ -55,6 +56,7 @@ export function SettingsTab({ database }: { database: DatabaseInfo }) {
           Check for damage
         </Button>
       </div>
+      <ShortcutSettings />
     </section>
   );
 }

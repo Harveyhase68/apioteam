@@ -2,10 +2,13 @@
 
 use apioteam_core::ErrorInfo;
 use apioteam_core::app::{App, DatabaseInfo, MovedDatabase};
+use apioteam_core::domain::{Request, RequestContent};
+use apioteam_core::library::{self, Action, Applied, OpenTabs, TrashItem, TreeNode};
 use apioteam_core::preferences::Preferences;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
+use uuid::Uuid;
 
 pub type AppState = Arc<App>;
 
@@ -45,4 +48,60 @@ pub async fn get_preferences(app: State<'_, AppState>) -> Result<Preferences> {
 #[tauri::command]
 pub async fn set_preferences(app: State<'_, AppState>, preferences: Preferences) -> Result<()> {
     Ok(app.set_preferences(preferences).await?)
+}
+
+/// Moves everything from the write-ahead log into the database file.
+#[tauri::command]
+pub async fn flush_database(app: State<'_, AppState>) -> Result<()> {
+    Ok(app.database().await?.checkpoint().await?)
+}
+
+#[tauri::command]
+pub async fn load_tree(app: State<'_, AppState>) -> Result<Vec<TreeNode>> {
+    Ok(app.read(library::tree).await?)
+}
+
+#[tauri::command]
+pub async fn apply_action(app: State<'_, AppState>, action: Action) -> Result<Applied> {
+    Ok(app.write(move |db, client| library::apply(db, client, action)).await?)
+}
+
+#[tauri::command]
+pub async fn get_request(app: State<'_, AppState>, id: Uuid) -> Result<Request> {
+    Ok(app.read(move |db| library::request(db, id)).await?)
+}
+
+#[tauri::command]
+pub async fn save_draft(app: State<'_, AppState>, id: Uuid, content: RequestContent) -> Result<TreeNode> {
+    Ok(app.write(move |db, _| library::save_draft(db, id, &content)).await?)
+}
+
+#[tauri::command]
+pub async fn commit_request(app: State<'_, AppState>, id: Uuid) -> Result<TreeNode> {
+    Ok(app.write(move |db, client| library::commit(db, client, id)).await?)
+}
+
+#[tauri::command]
+pub async fn discard_draft(app: State<'_, AppState>, id: Uuid) -> Result<TreeNode> {
+    Ok(app.write(move |db, _| library::discard_draft(db, id)).await?)
+}
+
+#[tauri::command]
+pub async fn list_trash(app: State<'_, AppState>) -> Result<Vec<TrashItem>> {
+    Ok(app.read(library::trash).await?)
+}
+
+#[tauri::command]
+pub async fn empty_trash(app: State<'_, AppState>) -> Result<()> {
+    Ok(app.write(|db, _| library::empty_trash(db)).await?)
+}
+
+#[tauri::command]
+pub async fn get_open_tabs(app: State<'_, AppState>) -> Result<OpenTabs> {
+    Ok(app.read(library::open_tabs).await?)
+}
+
+#[tauri::command]
+pub async fn set_open_tabs(app: State<'_, AppState>, tabs: OpenTabs) -> Result<()> {
+    Ok(app.write(move |db, _| library::set_open_tabs(db, &tabs)).await?)
 }

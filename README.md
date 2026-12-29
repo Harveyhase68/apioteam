@@ -3,12 +3,18 @@
 A local-first desktop application for developing and testing HTTP APIs. No account, no mandatory cloud, no proprietary
 data format.
 
-> **Status: early development.** The foundation is in place: window, themes, local database. Projects and requests cannot
-> be created yet, and there is no download.
+> **Status: early development.** Projects, collections and requests can be created, edited and organized. Requests cannot
+> be sent yet, and there is no download.
+
+## Available
+
+- Projects, collections and requests in a local SQLite database
+- Editing of method, URL, query and headers; drafts survive a crash and become permanent only when you save
+- Tree with search, sorting and drag and drop; tabs; undo and redo; trash
+- Configurable keyboard shortcuts, light and dark theme
 
 ## Planned
 
-- Projects, collections and requests, stored locally in SQLite
 - Variables at project and collection level, without environments
 - Complete HTTP client with common authentication methods and large file support
 - Response history with JSON, XML, HTML, image and HEX views

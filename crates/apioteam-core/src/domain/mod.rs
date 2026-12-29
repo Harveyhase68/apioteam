@@ -18,6 +18,16 @@ pub fn now() -> OffsetDateTime {
     now.replace_millisecond(now.millisecond()).unwrap_or(now)
 }
 
+/// Milliseconds since the Unix epoch, as stored in the database.
+pub fn to_millis(time: OffsetDateTime) -> i64 {
+    (time.unix_timestamp_nanos() / 1_000_000) as i64
+}
+
+pub fn from_millis(millis: i64) -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000)
+        .unwrap_or(OffsetDateTime::UNIX_EPOCH)
+}
+
 impl ObjectMeta {
     /// Metadata of a new object. Revision 0 means "never committed".
     pub fn new(client_id: Uuid) -> Self {
@@ -38,11 +48,8 @@ impl Project {
         Self {
             meta: ObjectMeta::new(client_id),
             name: name.into(),
-            description: String::new(),
             sort_key: String::new(),
-            variables: Vec::new(),
-            settings: ProjectSettings::default(),
-            extra: Extra::new(),
+            content: ProjectContent::default(),
         }
     }
 }
@@ -53,11 +60,8 @@ impl Collection {
             meta: ObjectMeta::new(client_id),
             project_id,
             name: name.into(),
-            description: String::new(),
             sort_key: String::new(),
-            variables: Vec::new(),
-            settings: CollectionSettings::default(),
-            extra: Extra::new(),
+            content: CollectionContent::default(),
         }
     }
 }
@@ -69,14 +73,7 @@ impl Request {
             collection_id,
             name: name.into(),
             sort_key: String::new(),
-            method: "GET".into(),
-            url: String::new(),
-            query: Vec::new(),
-            headers: Vec::new(),
-            auth: Auth::None,
-            body: Body::None,
-            settings: RequestSettings::default(),
-            extra: Extra::new(),
+            content: RequestContent::default(),
         }
     }
 }
@@ -196,8 +193,8 @@ mod tests {
         for body in bodies {
             for auth in &auths {
                 let mut request = Request::new(collection.meta.id, "R", client);
-                request.body = body.clone();
-                request.auth = auth.clone();
+                request.content.body = body.clone();
+                request.content.auth = auth.clone();
                 let json = serde_json::to_string(&request).unwrap();
                 assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
             }

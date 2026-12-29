@@ -8,6 +8,17 @@ fn main() {
             "check_database",
             "get_preferences",
             "set_preferences",
+            "load_tree",
+            "apply_action",
+            "get_request",
+            "save_draft",
+            "commit_request",
+            "discard_draft",
+            "list_trash",
+            "empty_trash",
+            "get_open_tabs",
+            "set_open_tabs",
+            "flush_database",
         ]),
     ))
     .expect("the Tauri configuration is invalid");

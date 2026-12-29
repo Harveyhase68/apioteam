@@ -15,6 +15,7 @@ apioteam-core = { path = "../crates/apioteam-core" }
 tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2.9"
 tauri-plugin-single-instance = "2.5"
+uuid = "1"
 
 [lints]
 workspace = true

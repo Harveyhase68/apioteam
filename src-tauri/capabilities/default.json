@@ -13,6 +13,18 @@
     "allow-move-database",
     "allow-check-database",
     "allow-get-preferences",
-    "allow-set-preferences"
+    "allow-set-preferences",
+    "core:window:allow-destroy",
+    "allow-load-tree",
+    "allow-apply-action",
+    "allow-get-request",
+    "allow-save-draft",
+    "allow-commit-request",
+    "allow-discard-draft",
+    "allow-list-trash",
+    "allow-empty-trash",
+    "allow-get-open-tabs",
+    "allow-set-open-tabs",
+    "allow-flush-database"
   ]
 }

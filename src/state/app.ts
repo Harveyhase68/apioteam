@@ -1,20 +1,16 @@
 import { create } from "zustand";
 import * as api from "../api";
 import type { DatabaseInfo, ErrorInfo, Preferences, Theme } from "../api";
+import { useLibrary } from "./library";
+import { inform, reportError } from "./notice";
+import { enqueue } from "./queue";
 
-type Status =
+export type Status =
   { name: "opening" } | { name: "ready"; database: DatabaseInfo } | { name: "failed"; error: ErrorInfo };
-
-export interface Notice {
-  tone: "info" | "error";
-  text: string;
-}
 
 interface AppState {
   status: Status;
   preferences: Preferences;
-  notice: Notice | null;
-  settingsOpen: boolean;
   moving: boolean;
 
   start: () => Promise<void>;
@@ -24,32 +20,32 @@ interface AppState {
   check: () => Promise<void>;
   setTheme: (theme: Theme) => Promise<void>;
   setLayout: (group: string, layout: Record<string, number>) => Promise<void>;
-  showSettings: (open: boolean) => void;
-  dismissNotice: () => void;
+  setExpanded: (id: string, expanded: boolean) => Promise<void>;
+  setShortcuts: (shortcuts: Preferences["shortcuts"]) => Promise<void>;
 }
 
 export const useApp = create<AppState>()((set, get) => {
-  const fail = (error: unknown) => set({ notice: { tone: "error", text: api.toErrorInfo(error).message } });
-
   /** Opens a database and loads what is stored in it. */
   const load = async (open: () => Promise<DatabaseInfo>) => {
     const database = await open();
     const preferences = await api.getPreferences();
+    await useLibrary.getState().load();
     set({ status: { name: "ready", database }, preferences });
     if (database.recovered) {
       const damage = await api.checkDatabase();
-      if (damage) {
-        set({ notice: { tone: "error", text: `The database was damaged by the last crash: ${damage}` } });
-      }
+      if (damage)
+        reportError({ code: "damaged", message: `The database was damaged by the last crash: ${damage}` });
     }
   };
 
   /** Shows the error full screen, unless a database is open and stays in use. */
   const attempt = async (open: () => Promise<DatabaseInfo>) => {
     try {
+      // Pending drafts belong to the current database.
+      if (get().status.name === "ready") await useLibrary.getState().flushDrafts();
       await load(open);
     } catch (error) {
-      if (get().status.name === "ready") fail(error);
+      if (get().status.name === "ready") reportError(error);
       else set({ status: { name: "failed", error: api.toErrorInfo(error) } });
     }
   };
@@ -58,17 +54,15 @@ export const useApp = create<AppState>()((set, get) => {
     const preferences = { ...get().preferences, ...change };
     set({ preferences });
     try {
-      await api.setPreferences(preferences);
+      await enqueue(() => api.setPreferences(preferences));
     } catch (error) {
-      fail(error);
+      reportError(error);
     }
   };
 
   return {
     status: { name: "opening" },
-    preferences: { theme: "system", layouts: {} },
-    notice: null,
-    settingsOpen: false,
+    preferences: { theme: "system", layouts: {}, expanded: [], shortcuts: {} },
     moving: false,
 
     start: () => attempt(api.openDatabase),
@@ -80,13 +74,14 @@ export const useApp = create<AppState>()((set, get) => {
     move: async () => {
       const path = await api.chooseNewLocation();
       if (!path) return;
-      set({ moving: true, notice: null });
+      set({ moving: true });
       try {
+        await useLibrary.getState().flushDrafts();
         const { database, old_path } = await api.moveDatabase(path);
-        const text = `Database moved. The previous file is no longer used and can be deleted: ${old_path}`;
-        set({ status: { name: "ready", database }, notice: { tone: "info", text } });
+        set({ status: { name: "ready", database } });
+        inform(`Database moved. The previous file is no longer used and can be deleted: ${old_path}`);
       } catch (error) {
-        fail(error);
+        reportError(error);
       } finally {
         set({ moving: false });
       }
@@ -94,18 +89,18 @@ export const useApp = create<AppState>()((set, get) => {
     check: async () => {
       try {
         const damage = await api.checkDatabase();
-        set({
-          notice: damage
-            ? { tone: "error", text: `The database is damaged: ${damage}` }
-            : { tone: "info", text: "No damage found in the database." },
-        });
+        if (damage) reportError({ code: "damaged", message: `The database is damaged: ${damage}` });
+        else inform("No damage found in the database.");
       } catch (error) {
-        fail(error);
+        reportError(error);
       }
     },
     setTheme: (theme) => save({ theme }),
     setLayout: (group, layout) => save({ layouts: { ...get().preferences.layouts, [group]: layout } }),
-    showSettings: (settingsOpen) => set({ settingsOpen }),
-    dismissNotice: () => set({ notice: null }),
+    setExpanded: (id, expanded) => {
+      const others = get().preferences.expanded.filter((other) => other !== id);
+      return save({ expanded: expanded ? [...others, id] : others });
+    },
+    setShortcuts: (shortcuts) => save({ shortcuts }),
   };
 });

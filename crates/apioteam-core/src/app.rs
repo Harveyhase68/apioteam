@@ -1,13 +1,16 @@
 //! The running application: opens, moves and closes the database.
 
 use crate::db::{Database, IfMissing, location, location::Paths, remove_files};
+use crate::library;
 use crate::preferences::Preferences;
 use crate::{Error, Result};
+use rusqlite::{Connection, Transaction};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{RwLock, RwLockReadGuard};
 use ts_rs::TS;
+use uuid::Uuid;
 
 const PREFERENCES: &str = "preferences";
 
@@ -106,6 +109,25 @@ impl App {
             .map_err(|_| Error::DatabaseClosed)
     }
 
+    /// Runs `work` in a transaction. It also receives the client ID.
+    pub async fn write<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction<'_>, Uuid) -> Result<T> + Send + 'static,
+    {
+        let database = self.database().await?;
+        let client_id = database.client_id();
+        database.write(move |transaction| work(transaction, client_id)).await
+    }
+
+    pub async fn read<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T> + Send + 'static,
+    {
+        self.database().await?.read(work).await
+    }
+
     pub async fn preferences(&self) -> Result<Preferences> {
         Ok(self.database().await?.setting(PREFERENCES).await?.unwrap_or_default())
     }
@@ -130,6 +152,7 @@ impl App {
         })
         .await
         .map_err(|_| Error::Panicked)??;
+        opened.write(|transaction| library::remove_expired(transaction)).await?;
         let info = info(&opened);
         let previous = slot.replace(opened);
         let _ = tokio::task::spawn_blocking(move || drop(previous)).await;

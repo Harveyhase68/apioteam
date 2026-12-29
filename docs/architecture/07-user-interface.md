@@ -53,8 +53,9 @@ If several states apply, the marker shows the first of: conflict, new, modified,
 
 ## 7.4 Key flows
 
-**Closing a modified tab.** *Save*, *Keep draft*, *Discard*, *Cancel*. Closing the application shows one list of all modified
-items instead of one dialog each. A discarded draft can be undone until the application closes.
+**Closing a modified tab.** *Save*, *Keep draft*, *Discard*, *Cancel*. Closing the application shows one list instead of
+one dialog each. It names only requests edited since the start, because older drafts were kept on purpose. Discarding offers
+*Undo* in a notification; when the application closes, it is final.
 
 **Variables.** `{{name}}` is highlighted in every field: found in the collection, found in the project, or missing. Hovering shows value
 and origin; secrets stay hidden. Clicking opens a popover to edit, create, delete or override in the collection.
@@ -85,8 +86,8 @@ with a sentence describing the result.
 | Next tab | `CTRL+Tab` | | Quick open | `CTRL+P` |
 | Previous tab | `CTRL+SHIFT+Tab` | | Reopen closed tab | `CTRL+SHIFT+T` |
 
-All configurable, with a warning on duplicates. macOS uses `CMD`, except for switching tabs. Phase 1 checks which combinations
-the system web view reserves.
+All configurable, with a warning on duplicates. Combinations for typing and editing, such as `CTRL+C`, are refused. macOS uses
+`CMD`, except for switching tabs. *Send* follows in phase 3.
 
 ## 7.7 Visual direction
 

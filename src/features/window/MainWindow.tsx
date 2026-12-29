@@ -1,78 +1,172 @@
-import type { DatabaseInfo } from "../../api";
-import { Notice } from "../../components/Notice";
+import { useCallback, useEffect, useState } from "react";
+import { onCloseRequested, type DatabaseInfo } from "../../api";
+import { Button } from "../../components/Button";
 import { Panels } from "../../components/Panels";
+import { Picker } from "../../components/Picker";
 import { useApp } from "../../state/app";
+import { isSpecial, parentForNew, useLibrary } from "../../state/library";
+import { useShortcuts, type Command } from "../../state/shortcuts";
+import { pathTo } from "../../state/tree";
+import { RequestEditor } from "../request/RequestEditor";
 import { SettingsTab } from "../settings/SettingsTab";
+import { TabBar } from "../tabs/TabBar";
+import { TrashTab } from "../trash/TrashTab";
+import { ProjectTree } from "../tree/ProjectTree";
+import { ClosePrompt } from "./ClosePrompt";
+import { Header } from "./Header";
 
 export function MainWindow({ database }: { database: DatabaseInfo }) {
-  const { notice, dismissNotice, settingsOpen, showSettings } = useApp();
+  const shortcuts = useApp((state) => state.preferences.shortcuts);
+  const closePrompt = useLibrary((state) => state.closePrompt);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const closeQuickOpen = useCallback(() => setQuickOpen(false), []);
+
+  const runCommand = useCallback((command: Command) => {
+    const library = useLibrary.getState();
+    const { active } = library;
+    const commands: Record<Command, () => unknown> = {
+      new_project: () => library.createItem("project"),
+      new_collection: () => library.createItem("collection"),
+      new_request: () => library.createItem("request"),
+      save: () => active && !isSpecial(active) && library.commit(active),
+      next_tab: () => library.stepTab(1),
+      previous_tab: () => library.stepTab(-1),
+      close_tab: () => active && library.closeTab(active),
+      reopen_tab: () => library.reopenTab(),
+      quick_open: () => setQuickOpen(true),
+    };
+    void commands[command]();
+  }, []);
+  useShortcuts(shortcuts, runCommand, closePrompt === null);
+  useUndoKeys(closePrompt === null);
+
+  useEffect(() => {
+    const listening = onCloseRequested(() => void useLibrary.getState().requestWindowClose());
+    return () => void listening.then((stop) => stop());
+  }, []);
+
   return (
     <div className="flex h-full flex-col">
-      <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-3">
-        <p className="min-w-0 flex-1 truncate text-[15px] font-semibold">No project open</p>
-        <p className="text-muted" title={database.path}>
-          Saved on this computer
-        </p>
-        <button
-          type="button"
-          aria-pressed={settingsOpen}
-          onClick={() => showSettings(!settingsOpen)}
-          className="rounded px-2 py-1 hover:bg-selected aria-pressed:bg-selected"
-        >
-          Settings
-        </button>
-      </header>
-      {notice && <Notice notice={notice} onDismiss={dismissNotice} />}
+      <Header database={database} />
       <main className="min-h-0 flex-1">
         <Panels
           id="window"
           direction="horizontal"
           panels={[
-            { id: "projects", size: 22, minSize: 180, collapsible: true, content: <Projects /> },
+            { id: "projects", size: 22, minSize: 180, collapsible: true, content: <Sidebar /> },
             { id: "work", size: 78, minSize: 380, content: <WorkArea database={database} /> },
           ]}
         />
       </main>
+      {quickOpen && <QuickOpen onClose={closeQuickOpen} />}
+      {closePrompt && <ClosePrompt prompt={closePrompt} />}
     </div>
   );
 }
 
-function Projects() {
+/** CTRL+Z in a request undoes edits there, elsewhere changes to the tree. */
+function useUndoKeys(enabled: boolean) {
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => {
+      if (!enabled || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      const redo = key === "y" || (key === "z" && event.shiftKey);
+      if (!redo && key !== "z") return;
+      const target = event.target instanceof Element ? event.target : null;
+      const library = useLibrary.getState();
+      const editor = target?.closest("[data-request]")?.getAttribute("data-request");
+      if (editor) {
+        event.preventDefault();
+        if (redo) library.redoEdit(editor);
+        else library.undoEdit(editor);
+      } else if (!target?.matches("input, textarea")) {
+        event.preventDefault();
+        void (redo ? library.redoAction() : library.undoAction());
+      }
+    };
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, [enabled]);
+}
+
+function Sidebar() {
+  const empty = useLibrary((state) => state.nodes.size === 0);
+  const { active, openTab } = useLibrary();
   return (
-    <nav aria-label="Projects" className="h-full overflow-auto p-3">
-      <h2 className="font-semibold">Projects</h2>
-      <p className="mt-1 text-muted">None yet.</p>
-    </nav>
+    <div className="flex h-full flex-col">
+      {empty ? <p className="flex-1 p-3 text-muted">Your projects appear here.</p> : <ProjectTree />}
+      <button
+        type="button"
+        aria-pressed={active === "trash"}
+        className="border-t border-line px-3 py-1.5 text-left -outline-offset-2 hover:bg-hover aria-pressed:bg-selected"
+        onClick={() => void openTab("trash")}
+      >
+        Trash
+      </button>
+    </div>
   );
 }
 
 function WorkArea({ database }: { database: DatabaseInfo }) {
-  const settingsOpen = useApp((state) => state.settingsOpen);
   return (
     <Panels
       id="work"
       direction="vertical"
       panels={[
-        {
-          id: "editor",
-          size: 72,
-          minSize: 160,
-          content: settingsOpen ? <SettingsTab database={database} /> : <EmptyEditor />,
-        },
+        { id: "editor", size: 72, minSize: 160, content: <Tabs database={database} /> },
         { id: "history", size: 28, minSize: 72, collapsible: true, content: <History /> },
       ]}
     />
   );
 }
 
-function EmptyEditor() {
+function Tabs({ database }: { database: DatabaseInfo }) {
+  const active = useLibrary((state) => state.active);
   return (
-    <section className="flex h-full flex-col justify-center bg-panel px-10">
-      <h1 className="text-xl font-semibold">Ready to go</h1>
-      <p className="mt-2 max-w-[60ch] text-muted">
-        This early version sets up the database and the window. Projects, collections and requests follow in
-        the next version.
-      </p>
+    <div className="flex h-full flex-col bg-panel">
+      <TabBar />
+      <div className="min-h-0 flex-1">
+        {active === null ? (
+          <NothingOpen />
+        ) : active === "settings" ? (
+          <SettingsTab database={database} />
+        ) : active === "trash" ? (
+          <TrashTab />
+        ) : (
+          <RequestEditor key={active} id={active} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Offers the next sensible step. */
+function NothingOpen() {
+  const library = useLibrary();
+  const [project, collection] = pathTo(library.nodes, library.selected);
+  const target = parentForNew("request", library);
+  let title = "Choose a request in the tree";
+  let text = "Or create a new one.";
+  let kind: "project" | "collection" | "request" = "request";
+  if (library.nodes.size === 0) {
+    title = "Create your first project";
+    text = "A project holds collections, and a collection holds the requests to one API or one part of it.";
+    kind = "project";
+  } else if (!target || (project && !collection && target.parent !== project.id)) {
+    title = project ? `“${project.name}” has no collections yet` : "Choose a project in the tree";
+    text = "Requests are kept in collections.";
+    kind = project ? "collection" : "project";
+  } else if (collection) {
+    title = collection.name;
+    text = "Choose a request in the tree, or create a new one here.";
+  }
+  return (
+    <section className="flex h-full flex-col items-start justify-center px-10">
+      <h1 className="text-xl font-semibold">{title}</h1>
+      <p className="mt-2 mb-4 max-w-[60ch] text-muted">{text}</p>
+      <Button look="primary" onClick={() => void library.createItem(kind)}>
+        New {kind}
+      </Button>
     </section>
   );
 }
@@ -81,7 +175,29 @@ function History() {
   return (
     <section aria-label="Response history" className="h-full overflow-auto p-3">
       <h2 className="font-semibold">History</h2>
-      <p className="mt-1 text-muted">Responses appear here once you send a request.</p>
+      <p className="mt-1 text-muted">
+        Responses will be listed here. Sending requests is not available in this version yet.
+      </p>
     </section>
+  );
+}
+
+function QuickOpen({ onClose }: { onClose: () => void }) {
+  const { nodes, active, openTab } = useLibrary();
+  const requests = [...nodes.values()].filter((node) => node.kind === "request").reverse();
+  return (
+    <Picker
+      at={{ x: window.innerWidth / 2 - 160, y: 60 }}
+      label="Go to request"
+      items={requests}
+      current={active ?? undefined}
+      detail={(node) =>
+        pathTo(nodes, node.parent)
+          .map((parent) => parent.name)
+          .join(" › ")
+      }
+      onPick={(node) => void openTab(node.id)}
+      onClose={onClose}
+    />
   );
 }

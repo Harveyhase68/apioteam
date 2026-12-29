@@ -4,6 +4,7 @@ pub mod app;
 pub mod db;
 pub mod domain;
 mod error;
+pub mod library;
 pub mod preferences;
 
 pub use error::{Error, ErrorInfo, Result};

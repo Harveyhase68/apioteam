@@ -13,11 +13,16 @@ export type Body = { "type": "none" } | { "type": "text", syntax: TextSyntax, me
 
 export type ClientEntry = { name: string | null, last_synced_revision: number, last_seen_at: string, };
 
-export type Collection = { project_id: string, name: string, description: string, sort_key: string, variables: Array<Variable>, settings: CollectionSettings, id: string, revision: number, created_at: string, updated_at: string, 
+export type Collection = { project_id: string, name: string, sort_key: string, id: string, revision: number, created_at: string, updated_at: string, 
 /**
  * Random UUID of the client that made the change.
  */
-updated_by: string, deleted: boolean, };
+updated_by: string, deleted: boolean, description: string, variables: Array<Variable>, settings: CollectionSettings, };
+
+/**
+ * The part of a collection that is stored as its definition.
+ */
+export type CollectionContent = { description: string, variables: Array<Variable>, settings: CollectionSettings, };
 
 export type CollectionSettings = { sort: SortMode, };
 
@@ -94,11 +99,16 @@ export type Part = { name: string, enabled: boolean, } & ({ "type": "text", valu
 
 export type PartContent = { "type": "text", value: string, } | { "type": "file", file: FileRef, };
 
-export type Project = { name: string, description: string, sort_key: string, variables: Array<Variable>, settings: ProjectSettings, id: string, revision: number, created_at: string, updated_at: string, 
+export type Project = { name: string, sort_key: string, id: string, revision: number, created_at: string, updated_at: string, 
 /**
  * Random UUID of the client that made the change.
  */
-updated_by: string, deleted: boolean, };
+updated_by: string, deleted: boolean, description: string, variables: Array<Variable>, settings: ProjectSettings, };
+
+/**
+ * The part of a project that is stored as its definition.
+ */
+export type ProjectContent = { description: string, variables: Array<Variable>, settings: ProjectSettings, };
 
 /**
  * `projects/<id>/index.json`
@@ -111,7 +121,11 @@ export type Request = {
 /**
  * The project follows from the collection and is not repeated here.
  */
-collection_id: string, name: string, sort_key: string, 
+collection_id: string, name: string, sort_key: string, id: string, revision: number, created_at: string, updated_at: string, 
+/**
+ * Random UUID of the client that made the change.
+ */
+updated_by: string, deleted: boolean, 
 /**
  * A string, because custom methods are allowed.
  */
@@ -119,11 +133,20 @@ method: string,
 /**
  * Without the query string, which is stored in `query`.
  */
-url: string, query: Array<Field>, headers: Array<Field>, auth: Auth, body: Body, settings: RequestSettings, id: string, revision: number, created_at: string, updated_at: string, 
+url: string, query: Array<Field>, headers: Array<Field>, auth: Auth, body: Body, settings: RequestSettings, };
+
 /**
- * Random UUID of the client that made the change.
+ * The part of a request that the user edits as a draft and commits.
  */
-updated_by: string, deleted: boolean, };
+export type RequestContent = { 
+/**
+ * A string, because custom methods are allowed.
+ */
+method: string, 
+/**
+ * Without the query string, which is stored in `query`.
+ */
+url: string, query: Array<Field>, headers: Array<Field>, auth: Auth, body: Body, settings: RequestSettings, };
 
 export type RequestSettings = { timeout_ms: number | null, 
 /**
