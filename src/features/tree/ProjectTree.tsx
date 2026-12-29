@@ -15,6 +15,7 @@ import { StateMark } from "../../components/StateMark";
 import { useApp } from "../../state/app";
 import { useLibrary } from "../../state/library";
 import { comboFor } from "../../state/shortcuts";
+import { useTransfer } from "../../state/transfer";
 import { dropTarget, groupChildren, pathTo, visibleRows, type Drop, type Row } from "../../state/tree";
 
 const ROW_HEIGHT = 26;
@@ -232,6 +233,7 @@ function menuItems(node: TreeNode): (MenuItem | "separator")[] {
   else items.push({ label: "Variables and settings", run: () => void library.openTab(node.id) });
   items.push({ label: "Rename", hint: "F2", run: () => library.setRenaming(node.id) });
   items.push({ label: "Make a copy", run: () => void library.copyItem(node.id) });
+  items.push({ label: "Export…", run: () => void useTransfer.getState().openExport(node.id) });
   if (node.sort) {
     items.push("separator");
     for (const sort of ["newest", "name", "manual"] as const) {

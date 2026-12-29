@@ -78,6 +78,36 @@ impl Request {
     }
 }
 
+impl Body {
+    pub fn files(&self) -> Vec<&FileRef> {
+        match self {
+            Self::Binary { file } => vec![file],
+            Self::Multipart { parts } => parts
+                .iter()
+                .filter_map(|part| match &part.content {
+                    PartContent::File { file } => Some(file),
+                    PartContent::Text { .. } => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn files_mut(&mut self) -> Vec<&mut FileRef> {
+        match self {
+            Self::Binary { file } => vec![file],
+            Self::Multipart { parts } => parts
+                .iter_mut()
+                .filter_map(|part| match &mut part.content {
+                    PartContent::File { file } => Some(file),
+                    PartContent::Text { .. } => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
 impl From<&str> for TextLines {
     fn from(text: &str) -> Self {
         Self(text.split('\n').map(str::to_owned).collect())

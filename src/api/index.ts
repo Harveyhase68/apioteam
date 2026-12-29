@@ -18,6 +18,15 @@ import type {
   TokenStatus,
 } from "./generated/http";
 import type { Action, Applied, OpenTabs, TrashItem, TreeNode } from "./generated/library";
+import type {
+  Choice,
+  ExportCheck,
+  ExportOptions,
+  ExportReport,
+  ImportPreview,
+  ImportReport,
+  ImportSource,
+} from "./generated/repository";
 
 export type { DatabaseInfo, ErrorInfo, MovedDatabase, Preferences, Storage, Theme } from "./generated/app";
 
@@ -48,6 +57,19 @@ export type {
   SignInStep,
   TokenStatus,
 } from "./generated/http";
+export type {
+  Choice,
+  Credential,
+  ExportCheck,
+  ExportOptions,
+  ExportReport,
+  ImportItem,
+  ImportPreview,
+  ImportReport,
+  ImportSource,
+  ItemStatus,
+  ResponseChoice,
+} from "./generated/repository";
 export type {
   Action,
   Applied,
@@ -127,6 +149,21 @@ export const saveResponseBody = (id: string, path: string) =>
 export const deleteResponse = (id: string) => invoke<void>("delete_response", { id });
 export const clearHistory = (request: string) => invoke<void>("clear_history", { request });
 export const chooseFileToSave = (defaultPath: string) => save({ defaultPath });
+
+export const checkExport = (root: string | null) => invoke<ExportCheck>("check_export", { root });
+/** Encrypts a readable credential that `checkExport` found. */
+export const protectCredential = (item: string, place: string) =>
+  invoke<void>("protect_credential", { item, place });
+export const exportItems = (root: string | null, options: ExportOptions, target: string) =>
+  invoke<ExportReport>("export_items", { root, options, target });
+export const inspectImport = (source: ImportSource) => invoke<ImportPreview>("inspect_import", { source });
+export const importItems = (source: ImportSource, choices: Record<string, Choice>) =>
+  invoke<ImportReport>("import_items", { source, choices });
+export const chooseFolder = (title: string) => open({ title, directory: true, multiple: false });
+export const chooseImportFile = () =>
+  open({ title: "Import", filters: [{ name: "Exports", extensions: ["zip", "json"] }] });
+export const chooseZipToSave = (defaultPath: string) =>
+  save({ title: "Export", defaultPath, filters: [{ name: "ZIP file", extensions: ["zip"] }] });
 
 /** Calls `handler` instead of closing the window. */
 export const onCloseRequested = (handler: () => void) =>

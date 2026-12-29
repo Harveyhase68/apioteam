@@ -193,7 +193,9 @@ file and in Git diffs.
 ## 4.4 Export and import
 
 An export is a folder or a ZIP file in the layout above. Exporting one collection or request includes the project and
-collection files above it, reduced to id and name, so that an import knows where it belongs.
+collection files above it, reduced to id and name and marked with `"partial": true`, so that an import knows where it belongs.
+An existing container is not touched by such a file. By default an export contains what the user sees, including drafts.
+Exports get a new `repository_id`; every other file is identical for identical content.
 
 Before anything is written, an import shows a preview and validates every file.
 
@@ -204,8 +206,17 @@ Before anything is written, an import shows a preview and validates every file.
 | Same UUID, different content | Keep mine, take imported, or import as a copy (new UUID) |
 | UUID belongs to a deleted object | Import as a copy, or skip |
 
+Copying a container copies everything in it. Replaced versions go to the trash. Local objects are never deleted by an import.
+
 An import runs in one transaction: it succeeds completely or changes nothing. ZIP entries that would leave the target
-folder are rejected.
+folder are rejected, as are links, missing or damaged assets, and references to objects that are not included.
+
+**Other formats.** cURL commands and Postman collections (v2.0, v2.1) use the same preview. A Postman collection becomes a project, each folder with
+requests a collection. Inherited authentication is written into the requests, credentials are encrypted at once, and the preview lists what is lost:
+scripts, example responses and dynamic variables.
+
+**Secret check.** Before an export, readable text in fields with names such as `Authorization` or `api_key` is listed. One click moves it into the
+encrypted store. Free text and bodies are not searched.
 
 Response history is off by default for exports. If it is included, `Set-Cookie` and authentication headers are redacted
 unless the user decides otherwise, and a note explains that **bodies** may contain sensitive data that cannot be detected.

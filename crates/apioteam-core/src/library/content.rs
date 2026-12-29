@@ -1,8 +1,8 @@
 use super::tree::{TreeNode, node};
 use super::{locate_existing, table, uuid};
 use crate::domain::{
-    Collection, Content, ObjectKind, ObjectMeta, Project, Request, SortMode, content_hash, from_millis, now,
-    to_millis,
+    Collection, CollectionContent, Content, ObjectKind, ObjectMeta, Project, ProjectContent, Request,
+    SortMode, content_hash, from_millis, now, to_millis,
 };
 use crate::{Error, Result, files};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -11,17 +11,17 @@ use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
 /// A committed object of any kind.
-#[derive(Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
-#[allow(clippy::large_enum_variant)] // One at a time.
-enum Object {
+#[allow(clippy::large_enum_variant)] // Never kept in large numbers.
+pub(crate) enum Object {
     Project(Project),
     Collection(Collection),
     Request(Request),
 }
 
 impl Object {
-    fn kind(&self) -> ObjectKind {
+    pub fn kind(&self) -> ObjectKind {
         match self {
             Self::Project(_) => ObjectKind::Project,
             Self::Collection(_) => ObjectKind::Collection,
@@ -29,7 +29,7 @@ impl Object {
         }
     }
 
-    fn meta(&self) -> &ObjectMeta {
+    pub fn meta(&self) -> &ObjectMeta {
         match self {
             Self::Project(project) => &project.meta,
             Self::Collection(collection) => &collection.meta,
@@ -37,7 +37,7 @@ impl Object {
         }
     }
 
-    fn content(&self) -> Content {
+    pub fn content(&self) -> Content {
         match self {
             Self::Project(project) => Content::Project(project.content.clone()),
             Self::Collection(collection) => Content::Collection(collection.content.clone()),
@@ -46,7 +46,7 @@ impl Object {
     }
 
     /// Replaces the content. The sort mode stays, because the tree manages it.
-    fn set_content(&mut self, content: Content) -> Result<()> {
+    pub fn set_content(&mut self, content: Content) -> Result<()> {
         match (self, content) {
             (Self::Project(project), Content::Project(mut content)) => {
                 content.settings.sort = project.content.settings.sort;
@@ -62,17 +62,94 @@ impl Object {
         Ok(())
     }
 
-    fn sort_mode(&mut self) -> Option<&mut SortMode> {
+    pub fn sort_mode(&mut self) -> Option<&mut SortMode> {
         match self {
             Self::Project(project) => Some(&mut project.content.settings.sort),
             Self::Collection(collection) => Some(&mut collection.content.settings.sort),
             Self::Request(_) => None,
         }
     }
+
+    pub fn meta_mut(&mut self) -> &mut ObjectMeta {
+        match self {
+            Self::Project(project) => &mut project.meta,
+            Self::Collection(collection) => &mut collection.meta,
+            Self::Request(request) => &mut request.meta,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Project(project) => &project.name,
+            Self::Collection(collection) => &collection.name,
+            Self::Request(request) => &request.name,
+        }
+    }
+
+    pub fn set_name(&mut self, name: String) {
+        match self {
+            Self::Project(project) => project.name = name,
+            Self::Collection(collection) => collection.name = name,
+            Self::Request(request) => request.name = name,
+        }
+    }
+
+    pub fn sort_key(&self) -> &str {
+        match self {
+            Self::Project(project) => &project.sort_key,
+            Self::Collection(collection) => &collection.sort_key,
+            Self::Request(request) => &request.sort_key,
+        }
+    }
+
+    pub fn parent(&self) -> Option<Uuid> {
+        match self {
+            Self::Project(_) => None,
+            Self::Collection(collection) => Some(collection.project_id),
+            Self::Request(request) => Some(request.collection_id),
+        }
+    }
+
+    pub fn set_parent(&mut self, parent: Uuid) {
+        match self {
+            Self::Project(_) => {}
+            Self::Collection(collection) => collection.project_id = parent,
+            Self::Request(request) => request.collection_id = parent,
+        }
+    }
+
+    /// Leaves only ID and name of a container, and marks it.
+    pub fn reduce(&mut self) {
+        let extra = serde_json::Map::from_iter([(PARTIAL.to_owned(), true.into())]);
+        match self {
+            Self::Project(project) => {
+                project.sort_key.clear();
+                project.content = ProjectContent { extra, ..Default::default() };
+            }
+            Self::Collection(collection) => {
+                collection.sort_key.clear();
+                collection.content = CollectionContent { extra, ..Default::default() };
+            }
+            Self::Request(_) => {}
+        }
+    }
+
+    /// Removes the mark of [`Object::reduce`] and returns whether it was there.
+    pub fn take_partial(&mut self) -> bool {
+        let extra = match self {
+            Self::Project(project) => &mut project.content.extra,
+            Self::Collection(collection) => &mut collection.content.extra,
+            Self::Request(_) => return false,
+        };
+        extra.remove(PARTIAL).is_some_and(|value| value == true)
+    }
 }
 
+/// Field of a container that an export only names.
+const PARTIAL: &str = "partial";
+
 /// The stored form of a content, which does not repeat its kind.
-fn definition(content: &Content) -> Result<String> {
+pub(crate) fn definition(content: &Content) -> Result<String> {
     Ok(match content {
         Content::Project(content) => serde_json::to_string(content)?,
         Content::Collection(content) => serde_json::to_string(content)?,
@@ -89,7 +166,7 @@ fn parse_content(kind: ObjectKind, json: &str) -> Result<Content> {
 }
 
 /// The object as the user sees it: with the draft, if there is one.
-fn current(connection: &Connection, id: Uuid) -> Result<Object> {
+pub(crate) fn current(connection: &Connection, id: Uuid) -> Result<Object> {
     let mut object = committed(connection, id)?;
     if let Some((_, content)) = draft(connection, object.kind(), id)? {
         object.set_content(content)?;
@@ -222,7 +299,7 @@ pub fn commit_structure(
 
 /// Writes definition and hash, and raises the revision if the content changed.
 /// A draft that was based on the previous revision stays valid.
-fn store(connection: &Connection, client_id: Uuid, object: &Object) -> Result<()> {
+pub(crate) fn store(connection: &Connection, client_id: Uuid, object: &Object) -> Result<()> {
     let table = table(object.kind());
     let id = object.meta().id.to_string();
     let hash = content_hash(object)?;
@@ -254,7 +331,7 @@ fn store(connection: &Connection, client_id: Uuid, object: &Object) -> Result<()
     Ok(())
 }
 
-fn committed(connection: &Connection, id: Uuid) -> Result<Object> {
+pub(crate) fn committed(connection: &Connection, id: Uuid) -> Result<Object> {
     let kind = locate_existing(connection, id)?.kind;
     let parent_column = match kind {
         ObjectKind::Project => "SELECT NULL",
@@ -312,7 +389,7 @@ fn parse<T: DeserializeOwned + Default>(json: Option<String>) -> Result<T> {
     Ok(json.map(|json| serde_json::from_str(&json)).transpose()?.unwrap_or_default())
 }
 
-fn draft(connection: &Connection, kind: ObjectKind, id: Uuid) -> Result<Option<(u64, Content)>> {
+pub(crate) fn draft(connection: &Connection, kind: ObjectKind, id: Uuid) -> Result<Option<(u64, Content)>> {
     let row: Option<(i64, String)> = connection
         .prepare_cached("SELECT base_revision, definition FROM draft WHERE object_id = ?1")?
         .query_row([id.to_string()], |row| Ok((row.get(0)?, row.get(1)?)))
@@ -326,7 +403,7 @@ fn delete_draft(connection: &Connection, id: Uuid) -> Result<()> {
 }
 
 /// The tree shows the method the user is working with.
-fn set_method(connection: &Connection, id: Uuid, content: &Content) -> Result<()> {
+pub(crate) fn set_method(connection: &Connection, id: Uuid, content: &Content) -> Result<()> {
     if let Content::Request(request) = content {
         connection.execute(
             "UPDATE request SET method = ?2 WHERE id = ?1",

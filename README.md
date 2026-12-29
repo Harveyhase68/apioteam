@@ -3,8 +3,8 @@
 A local-first desktop application for developing and testing HTTP APIs. No account, no mandatory cloud, no proprietary
 data format.
 
-> **Status: early development.** Requests can be organized, edited and sent. Import, export and
-> synchronization are still missing, and there is no download.
+> **Status: early development.** Requests can be organized, edited and sent. Synchronization is
+> still missing, and there is no download.
 
 ## Available
 
@@ -17,11 +17,12 @@ data format.
 - Text, form, multipart and file bodies; large files are streamed from disk
 - Views for JSON, XML, YAML, JavaScript, HTML, Markdown, images and bytes; received pages are shown without scripts
 - Response history without a size limit, kept responses, and an overview of used storage
+- Export to a documented JSON format, as a folder or ZIP file; import with a preview, also of cURL commands and Postman
+  collections
 - Configurable keyboard shortcuts, light and dark theme
 
 ## Planned
 
-- A documented JSON format for export, backup and synchronization
 - Optional sync through a folder, NAS, GitHub, GitLab, OneDrive, Dropbox, Google Drive or iCloud Drive
 
 Built with Rust, Tauri 2, React 19, TypeScript and SQLite.

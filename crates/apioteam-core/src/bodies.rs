@@ -77,6 +77,16 @@ fn each_chunk(
     Ok(())
 }
 
+/// Removes a body that nothing refers to; otherwise it stays.
+pub fn remove(connection: &Connection, body: i64) -> Result<()> {
+    connection.execute(
+        "DELETE FROM body WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM response WHERE body_id = ?1)
+         AND NOT EXISTS (SELECT 1 FROM request_asset WHERE body_id = ?1)",
+        [body],
+    )?;
+    Ok(())
+}
+
 /// Called when a database is opened: a crash can leave unfinished ones.
 pub fn remove_unused(connection: &Connection) -> Result<()> {
     connection.execute(

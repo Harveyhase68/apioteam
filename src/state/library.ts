@@ -55,6 +55,8 @@ interface LibraryState {
   /** Writes the pending draft of one request. */
   flushDraft: (id: string) => Promise<void>;
   load: () => Promise<void>;
+  /** After changes that did not come from here. Tabs stay open; undo steps do not. */
+  reload: () => Promise<void>;
   select: (id: string | null) => void;
   setRenaming: (id: string | null) => void;
   run: (action: Action) => Promise<Applied | null>;
@@ -252,6 +254,15 @@ export const useLibrary = create<LibraryState>()((set, get) => {
       });
       const active = open.active ?? open.items[0];
       if (active) await get().openTab(active);
+    },
+
+    reload: async () => {
+      await flushAll();
+      const nodes = new Map((await api.loadTree()).map((node) => [node.id, node]));
+      const { tabs, editing } = get();
+      set({ nodes, undoStack: [], redoStack: [] });
+      removeTabs(tabs.filter((tab) => !isSpecial(tab) && !nodes.has(tab)));
+      for (const id of Object.keys(editing).filter((item) => nodes.has(item))) await loadContent(id);
     },
 
     select: (selected) => set({ selected }),

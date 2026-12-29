@@ -60,6 +60,11 @@ fn main() {
             commands::storage,
             commands::delete_history,
             commands::compact_database,
+            commands::check_export,
+            commands::protect_credential,
+            commands::export_items,
+            commands::inspect_import,
+            commands::import_items,
         ])
         .register_asynchronous_uri_scheme_protocol("content", content::serve)
         .setup(|app| {

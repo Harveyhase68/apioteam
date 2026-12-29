@@ -6,6 +6,7 @@ import type { Point } from "../../components/Popup";
 import { useApp } from "../../state/app";
 import { isSpecial, parentForNew, useLibrary } from "../../state/library";
 import { comboFor } from "../../state/shortcuts";
+import { useTransfer } from "../../state/transfer";
 import { groupChildren, pathTo } from "../../state/tree";
 
 const below = (event: MouseEvent<HTMLElement>): Point => {
@@ -136,6 +137,8 @@ function NewMenu() {
               hint: comboFor("new_project", shortcuts),
               run: () => void library.createItem("project"),
             },
+            "separator",
+            { label: "Import…", run: () => useTransfer.getState().openImport() },
           ]}
         />
       )}

@@ -10,6 +10,7 @@ mod view;
 pub use auth::JWT_ALGORITHMS;
 pub use oauth2::{SignInStep, TokenStatus};
 pub use prepare::{DefaultHeader, DefaultHeaderState, HeaderSource};
+pub(crate) use prepare::{is_sensitive, split_url};
 pub use resolve::{Scope, is_variable, scope};
 pub use view::{BodyKind, BodyView, image, page, view};
 

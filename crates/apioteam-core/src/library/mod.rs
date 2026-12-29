@@ -5,13 +5,18 @@
 
 mod actions;
 mod content;
-mod order;
+mod incoming;
+pub(crate) mod order;
 mod tabs;
 mod trash;
 mod tree;
 
 pub use actions::{Action, Applied, Position, apply};
+pub(crate) use content::{Object, committed, current};
 pub use content::{commit, content, discard_draft, request, save_draft};
+pub(crate) use incoming::{
+    Known, edit_everywhere, for_each_version, insert, known, overwrite, project_of, replace, subtree,
+};
 pub use tabs::{OpenTabs, open_tabs, set_open_tabs};
 pub use trash::{TrashItem, empty_trash, remove_expired, trash};
 pub use tree::{ItemState, TreeNode, node, tree};

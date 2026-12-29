@@ -1,6 +1,6 @@
 //! Received responses.
 
-use crate::domain::{HeaderEntry, Outcome, SentRequest, Timing};
+use crate::domain::{HeaderEntry, Outcome, Response, SentRequest, Timing, to_millis};
 use crate::{Error, Result, bodies};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,35 @@ pub fn insert(connection: &Connection, info: &ResponseInfo, with_body: bool) -> 
         ],
     )?;
     Ok(body)
+}
+
+/// Adds a response that was received elsewhere.
+pub(crate) fn insert_received(connection: &Connection, response: &Response, body: Option<i64>) -> Result<()> {
+    let info = ResponseInfo {
+        id: response.id,
+        request_id: response.request_id,
+        name: response.name.clone(),
+        outcome: response.outcome,
+        error: response.error.clone(),
+        status: response.status,
+        http_version: response.http_version.clone(),
+        sent: response.sent.clone(),
+        headers: response.headers.clone(),
+        content_type: response.content_type.clone(),
+        wire_size: response.wire_size as i64,
+        body_size: response.body.as_ref().map_or(0, |body| body.size as i64),
+        timing: response.timing.clone(),
+        received_at: to_millis(response.received_at),
+    };
+    insert(connection, &info, false)?;
+    connection.execute(
+        "UPDATE response SET body_id = ?2, body_hash = ?3 WHERE id = ?1",
+        params![info.id.to_string(), body, response.body.as_ref().map(|body| &body.hash)],
+    )?;
+    if let Some(name) = &info.name {
+        set_name(connection, info.id, Some(name))?;
+    }
+    Ok(())
 }
 
 /// Records how receiving ended.
@@ -227,7 +256,7 @@ pub fn write_body(connection: &Connection, id: Uuid, target: &mut impl Write) ->
     body_id(connection, id)?.map_or(Ok(()), |body| bodies::write(connection, body, target))
 }
 
-fn body_id(connection: &Connection, id: Uuid) -> Result<Option<i64>> {
+pub(crate) fn body_id(connection: &Connection, id: Uuid) -> Result<Option<i64>> {
     let mut statement = connection.prepare_cached("SELECT body_id FROM response WHERE id = ?1")?;
     statement.query_row([id.to_string()], |row| row.get(0)).optional()?.ok_or(Error::NotFound)
 }

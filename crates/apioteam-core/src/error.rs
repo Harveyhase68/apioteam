@@ -45,6 +45,10 @@ pub enum Error {
     SignInRequired,
     #[error("This request is already being sent.")]
     AlreadySending,
+    #[error("“{path}” cannot be used: {reason}. Nothing was changed.")]
+    InvalidFile { path: String, reason: String },
+    #[error("This was created by a newer version of ApiOTeam. Update the application to use it.")]
+    FormatTooNew,
     #[error("Database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("File error: {0}")]
@@ -76,6 +80,8 @@ impl Error {
             Self::InvalidRequest(_) => "invalid_request",
             Self::SignInRequired => "sign_in_required",
             Self::AlreadySending => "already_sending",
+            Self::InvalidFile { .. } => "invalid_file",
+            Self::FormatTooNew => "format_too_new",
             Self::Sqlite(_) => "sqlite",
             Self::Io(_) => "io",
             Self::Json(_) => "json",

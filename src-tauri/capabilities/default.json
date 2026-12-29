@@ -49,6 +49,11 @@
     "allow-name-response",
     "allow-storage",
     "allow-delete-history",
-    "allow-compact-database"
+    "allow-compact-database",
+    "allow-check-export",
+    "allow-protect-credential",
+    "allow-export-items",
+    "allow-inspect-import",
+    "allow-import-items"
   ]
 }

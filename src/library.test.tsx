@@ -440,3 +440,97 @@ test("a response can be kept under a name", async () => {
   expect(await screen.findByRole("button", { name: "Return to history" })).toBeTruthy();
   expect(screen.getByRole("button", { name: /Example/, current: true })).toBeTruthy();
 });
+
+test("an import is shown first, and different items are the user's decision", async () => {
+  const items = [
+    { id: "p", kind: "project", parent: null, name: "Shop", method: null, status: "same", partial: true },
+    {
+      id: "c",
+      kind: "collection",
+      parent: "p",
+      name: "Old",
+      method: null,
+      status: "deleted",
+      partial: false,
+    },
+    {
+      id: "r1",
+      kind: "request",
+      parent: "c",
+      name: "Inside",
+      method: "GET",
+      status: "deleted",
+      partial: false,
+    },
+    {
+      id: "r2",
+      kind: "request",
+      parent: "p",
+      name: "Changed",
+      method: "PUT",
+      status: "different",
+      partial: false,
+    },
+  ];
+  let imported: unknown;
+  await start({
+    ...open,
+    "plugin:dialog|open": () => "C:\\a.zip",
+    inspect_import: () => ({
+      items,
+      responses: 0,
+      missing_files: [],
+      missing_secrets: ["Changed"],
+      notes: ["A note."],
+    }),
+    import_items: (args: Record<string, unknown>) => {
+      imported = args;
+      return { added: 0, replaced: 1, copied: 2, responses: 0, first: null };
+    },
+  });
+  await userEvent.click(screen.getByRole("button", { name: /^New/ }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Import…" }));
+  await userEvent.click(screen.getByRole("button", { name: "Choose file…" }));
+  const run = await screen.findByRole<HTMLButtonElement>("button", { name: "Import" });
+  expect(run.disabled).toBe(true);
+  expect(screen.getByText("Skipped with “Old”")).toBeTruthy();
+  await userEvent.selectOptions(screen.getByLabelText("What to do with Old"), "Import as copy");
+  expect(screen.getByText("Copied with “Old”")).toBeTruthy();
+  await userEvent.selectOptions(screen.getByLabelText("What to do with Changed"), "Replace mine");
+  await userEvent.click(run);
+  expect(await screen.findByText("Import finished: 1 replaced, 2 added as copies.")).toBeTruthy();
+  expect(imported).toEqual({
+    source: { type: "file", path: "C:\\a.zip" },
+    choices: { c: "copy", r2: "take" },
+  });
+});
+
+test("readable credentials are encrypted before an export", async () => {
+  let found = [{ item: "list", kind: "request", item_name: "List", place: "Header “X-Api-Key”" }];
+  let exported: unknown;
+  await start({
+    ...open,
+    check_export: () => ({
+      credentials: found,
+      missing_files: [],
+      unsaved: 1,
+      kept_responses: 0,
+      history: 3,
+    }),
+    protect_credential: () => {
+      found = [];
+    },
+    "plugin:dialog|save": () => "C:\\b.zip",
+    export_items: (args: Record<string, unknown>) => {
+      exported = args["options"];
+      return { path: "C:\\b.zip", items: 1, responses: 0 };
+    },
+  });
+  fireEvent.contextMenu(screen.getAllByRole("treeitem")[0]!);
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Export…" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Encrypt all" }));
+  await waitFor(() => expect(screen.queryByText(/would be readable/)).toBeNull());
+  await userEvent.click(await screen.findByRole("button", { name: "Export to file…" }));
+  expect(await screen.findByText("1 item exported to C:\\b.zip")).toBeTruthy();
+  expect(exported).toEqual({ zip: true, unsaved: true, responses: "none" });
+});

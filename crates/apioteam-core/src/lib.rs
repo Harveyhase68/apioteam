@@ -7,8 +7,10 @@ pub mod domain;
 mod error;
 pub mod files;
 pub mod http;
+pub mod interop;
 pub mod library;
 pub mod preferences;
+pub mod repository;
 pub mod responses;
 pub mod secrets;
 

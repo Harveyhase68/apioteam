@@ -5,10 +5,11 @@
 
 use crate::app::App;
 use crate::bodies::{self, CHUNK_SIZE};
-use crate::domain::{BlobRef, FileRef, references};
+use crate::domain::{BlobRef, Body, FileRef, references};
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
@@ -74,20 +75,29 @@ pub async fn store(
     media_type: Option<String>,
     mut source: impl Read + Send + 'static,
 ) -> Result<FileRef> {
+    let (body, content) = store_body(app, move |send| send_all(&mut source, send)).await?;
+    let reference = FileRef { asset_id: Uuid::now_v7(), file_name, media_type, content: Some(content) };
+    let (id, name) = (reference.asset_id, reference.file_name.clone());
+    app.write(move |db, _| add_stored(db, id, request, &name, body)).await?;
+    Ok(reference)
+}
+
+type Deliver<'a> = &'a mut dyn FnMut(Vec<u8>) -> Result<()>;
+
+/// Creates a body from what `read` delivers on another thread. Until something
+/// refers to it, it belongs to the caller.
+pub(crate) async fn store_body(
+    app: &App,
+    read: impl FnOnce(Deliver<'_>) -> Result<()> + Send + 'static,
+) -> Result<(i64, BlobRef)> {
+    let (sender, mut receiver) = tokio::sync::mpsc::channel::<Vec<u8>>(2);
+    let reader = tokio::task::spawn_blocking(move || {
+        read(&mut |data| sender.blocking_send(data).map_err(|_| Error::DatabaseClosed))
+    });
     let body = app.write(|db, _| bodies::create(db)).await?;
     let mut hasher = blake3::Hasher::new();
     let (mut size, mut chunks) = (0, 0);
-    loop {
-        let (data, rest) = tokio::task::spawn_blocking(move || {
-            let mut data = Vec::with_capacity(BATCH);
-            source.by_ref().take(BATCH as u64).read_to_end(&mut data).map(|_| (data, source))
-        })
-        .await
-        .map_err(|_| Error::Panicked)??;
-        source = rest;
-        if data.is_empty() {
-            break;
-        }
+    while let Some(data) = receiver.recv().await {
         hasher.update(&data);
         size += data.len() as u64;
         let first = chunks;
@@ -95,23 +105,71 @@ pub async fn store(
         app.write(move |db, _| bodies::append(db, body, first, &data)).await?;
     }
     let hash = bodies::hash_text(&hasher);
-    let reference = FileRef {
-        asset_id: Uuid::now_v7(),
-        file_name,
-        media_type,
-        content: Some(BlobRef { hash: hash.clone(), size }),
-    };
-    let (id, name) = (reference.asset_id, reference.file_name.clone());
-    app.write(move |db, _| {
-        bodies::finish(db, body, true, &hash)?;
-        db.execute(
-            "INSERT INTO request_asset (id, request_id, file_name, body_id) VALUES (?1, ?2, ?3, ?4)",
-            params![id.to_string(), request.to_string(), name, body],
-        )?;
-        Ok(())
-    })
-    .await?;
-    Ok(reference)
+    let content = BlobRef { hash: hash.clone(), size };
+    match reader.await.map_err(|_| Error::Panicked)? {
+        Ok(()) => app.write(move |db, _| bodies::finish(db, body, true, &hash)).await?,
+        Err(error) => {
+            app.write(move |db, _| bodies::remove(db, body)).await?;
+            return Err(error);
+        }
+    }
+    Ok((body, content))
+}
+
+/// Every batch but the last one is full, which [`bodies::append`] relies on.
+pub(crate) fn send_all(source: &mut dyn Read, send: Deliver<'_>) -> Result<()> {
+    loop {
+        let mut data = Vec::with_capacity(BATCH);
+        source.take(BATCH as u64).read_to_end(&mut data)?;
+        if data.is_empty() {
+            return Ok(());
+        }
+        send(data)?;
+    }
+}
+
+fn add_stored(connection: &Connection, id: Uuid, request: Uuid, name: &str, body: i64) -> Result<()> {
+    connection.execute(
+        "INSERT INTO request_asset (id, request_id, file_name, body_id) VALUES (?1, ?2, ?3, ?4)",
+        params![id.to_string(), request.to_string(), name, body],
+    )?;
+    Ok(())
+}
+
+/// Connects the files of a request from elsewhere with contents in the
+/// database, by hash. Returns whether references had to change, because their
+/// IDs are used by another request or for something else.
+pub(crate) fn adopt(
+    connection: &Connection,
+    request: Uuid,
+    body: &mut Body,
+    stored: &HashMap<String, i64>,
+) -> Result<bool> {
+    let mut changed = false;
+    for file in body.files_mut().into_iter().filter(|file| !file.file_name.is_empty()) {
+        let existing: Option<(String, Option<String>)> = connection
+            .prepare_cached(
+                "SELECT a.request_id, b.hash FROM request_asset a LEFT JOIN body b ON b.id = a.body_id
+                 WHERE a.id = ?1",
+            )?
+            .query_row([file.asset_id.to_string()], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()?;
+        let hash = file.content.as_ref().map(|content| &content.hash);
+        let usable = existing.as_ref().is_some_and(|(owner, content)| {
+            *owner == request.to_string() && (hash.is_none() || content.as_ref() == hash)
+        });
+        if usable {
+            continue;
+        }
+        if existing.is_some() {
+            file.asset_id = Uuid::now_v7();
+            changed = true;
+        }
+        if let Some(body) = hash.and_then(|hash| stored.get(hash)) {
+            add_stored(connection, file.asset_id, request, &file.file_name, *body)?;
+        }
+    }
+    Ok(changed)
 }
 
 /// `None` if this computer does not have the file.

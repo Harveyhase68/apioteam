@@ -52,14 +52,12 @@ reach the application.
 
 Measured so far: 300 MB received and 2 GB sent, each with about 50 MB of peak memory. The 5 GB runs belong to phase 8.
 
-## Phase 5 – Repository format
-
-*Needs D8.*
+## Phase 5 – Repository format (implemented)
 
 - Read and write the format in [04](04-repository-format.md), including ZIP
 - Export and import for projects, collections, requests and responses, with preview and duplicate handling
-- Tombstones and revisions in files; secret check on export
-- cURL and Postman import, if D8 is confirmed
+- Revisions in files; secret check on export. Tombstones are written by synchronization in phase 6
+- cURL and Postman import
 
 **Exit:** export, import and export again produce identical files. Damaged and hostile files are rejected without changing the database.
 

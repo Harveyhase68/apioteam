@@ -1,6 +1,7 @@
 import type { DatabaseInfo, Theme } from "../../api";
 import { Button } from "../../components/Button";
 import { useApp } from "../../state/app";
+import { useTransfer } from "../../state/transfer";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { StorageSettings } from "./StorageSettings";
 
@@ -56,6 +57,7 @@ export function SettingsTab({ database }: { database: DatabaseInfo }) {
         <Button onClick={() => void check()} disabled={moving}>
           Check for damage
         </Button>
+        <Button onClick={() => void useTransfer.getState().openExport(null)}>Export everything…</Button>
       </div>
       <StorageSettings />
       <ShortcutSettings />

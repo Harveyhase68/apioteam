@@ -7,12 +7,15 @@ import { useApp } from "../../state/app";
 import { isSpecial, parentForNew, useLibrary } from "../../state/library";
 import { useResponses } from "../../state/responses";
 import { useShortcuts, type Command } from "../../state/shortcuts";
+import { useTransfer } from "../../state/transfer";
 import { pathTo } from "../../state/tree";
 import { ContainerEditor } from "../container/ContainerEditor";
 import { RequestEditor } from "../request/RequestEditor";
 import { HistoryPanel } from "../response/HistoryPanel";
 import { SettingsTab } from "../settings/SettingsTab";
 import { TabBar } from "../tabs/TabBar";
+import { ExportDialog } from "../transfer/ExportDialog";
+import { ImportDialog } from "../transfer/ImportDialog";
 import { TrashTab } from "../trash/TrashTab";
 import { ProjectTree } from "../tree/ProjectTree";
 import { ClosePrompt } from "./ClosePrompt";
@@ -42,8 +45,10 @@ export function MainWindow({ database }: { database: DatabaseInfo }) {
     };
     void commands[command]();
   }, []);
-  useShortcuts(shortcuts, runCommand, closePrompt === null);
-  useUndoKeys(closePrompt === null);
+  const transfer = useTransfer((state) => state.dialog);
+  const free = closePrompt === null && transfer === null;
+  useShortcuts(shortcuts, runCommand, free);
+  useUndoKeys(free);
 
   useEffect(() => {
     const listening = onCloseRequested(() => void useLibrary.getState().requestWindowClose());
@@ -65,6 +70,8 @@ export function MainWindow({ database }: { database: DatabaseInfo }) {
       </main>
       {quickOpen && <QuickOpen onClose={closeQuickOpen} />}
       {closePrompt && <ClosePrompt prompt={closePrompt} />}
+      {transfer?.type === "import" && <ImportDialog />}
+      {transfer?.type === "export" && <ExportDialog root={transfer.root} />}
     </div>
   );
 }
@@ -182,9 +189,12 @@ function NothingOpen() {
     <section className="flex h-full flex-col items-start justify-center px-10">
       <h1 className="text-xl font-semibold">{title}</h1>
       <p className="mt-2 mb-4 max-w-[60ch] text-muted">{text}</p>
-      <Button look="primary" onClick={() => void library.createItem(kind)}>
-        New {kind}
-      </Button>
+      <div className="flex gap-2">
+        <Button look="primary" onClick={() => void library.createItem(kind)}>
+          New {kind}
+        </Button>
+        <Button onClick={() => useTransfer.getState().openImport()}>Import…</Button>
+      </div>
     </section>
   );
 }

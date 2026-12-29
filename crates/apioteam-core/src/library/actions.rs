@@ -94,6 +94,16 @@ pub fn apply(connection: &Connection, client_id: Uuid, action: Action) -> Result
     }
 }
 
+/// Puts a copy of an object, without what is inside of it, into the trash.
+pub(super) fn keep_in_trash(connection: &Connection, client_id: Uuid, id: Uuid) -> Result<()> {
+    let context = Context { connection, client_id };
+    let Location { kind, parent, name, sort_key, .. } = locate_existing(connection, id)?;
+    let copy = context.create(kind, parent, &name)?.id;
+    copy_content(connection, client_id, kind, id, copy, &sort_key)?;
+    context.delete(copy)?;
+    Ok(())
+}
+
 struct Context<'a> {
     connection: &'a Connection,
     client_id: Uuid,

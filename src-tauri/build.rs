@@ -43,6 +43,11 @@ fn main() {
             "storage",
             "delete_history",
             "compact_database",
+            "check_export",
+            "protect_credential",
+            "export_items",
+            "inspect_import",
+            "import_items",
         ]),
     ))
     .expect("the Tauri configuration is invalid");

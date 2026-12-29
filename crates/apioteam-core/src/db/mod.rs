@@ -222,6 +222,8 @@ fn configure(connection: &Connection) -> Result<()> {
     connection.pragma_update(None, "journal_mode", "WAL")?;
     connection.pragma_update(None, "synchronous", "FULL")?;
     connection.pragma_update(None, "foreign_keys", true)?;
+    // Text that was replaced by a secret must not stay behind in unused space.
+    connection.execute_batch("PRAGMA secure_delete = FAST")?;
     Ok(())
 }
 

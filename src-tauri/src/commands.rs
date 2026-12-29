@@ -7,8 +7,12 @@ use apioteam_core::files::{self, FileInfo};
 use apioteam_core::http::{self, BodyView, DefaultHeader, Progress, Scope, SignInStep, TokenStatus};
 use apioteam_core::library::{self, Action, Applied, OpenTabs, TrashItem, TreeNode};
 use apioteam_core::preferences::Preferences;
+use apioteam_core::repository::{
+    self, Choice, ExportCheck, ExportOptions, ExportReport, ImportPreview, ImportReport, ImportSource,
+};
 use apioteam_core::responses::{self, HistoryPage, HistoryPosition, ResponseInfo, Storage};
 use apioteam_core::secrets::Protected;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
@@ -290,4 +294,40 @@ pub async fn delete_history(app: State<'_, AppState>, before: i64) -> Result<()>
 #[tauri::command]
 pub async fn compact_database(app: State<'_, AppState>) -> Result<()> {
     Ok(app.database().await?.compact().await?)
+}
+
+/// `root` is a project, collection or request; nothing means everything.
+#[tauri::command]
+pub async fn check_export(app: State<'_, AppState>, root: Option<Uuid>) -> Result<ExportCheck> {
+    Ok(app.read(move |db| repository::check_export(db, root)).await?)
+}
+
+/// Encrypts a readable credential that `check_export` found.
+#[tauri::command]
+pub async fn protect_credential(app: State<'_, AppState>, item: Uuid, place: String) -> Result<()> {
+    Ok(repository::protect_credential(&app, item, place).await?)
+}
+
+#[tauri::command]
+pub async fn export_items(
+    app: State<'_, AppState>,
+    root: Option<Uuid>,
+    options: ExportOptions,
+    target: PathBuf,
+) -> Result<ExportReport> {
+    Ok(repository::export(&app, root, options, target).await?)
+}
+
+#[tauri::command]
+pub async fn inspect_import(app: State<'_, AppState>, source: ImportSource) -> Result<ImportPreview> {
+    Ok(repository::inspect_import(&app, source).await?)
+}
+
+#[tauri::command]
+pub async fn import_items(
+    app: State<'_, AppState>,
+    source: ImportSource,
+    choices: HashMap<Uuid, Choice>,
+) -> Result<ImportReport> {
+    Ok(repository::import(&app, source, choices).await?)
 }

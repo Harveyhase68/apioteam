@@ -6,11 +6,13 @@ export function Dialog({
   children,
   actions,
   onCancel,
+  wide = false,
 }: {
   title: string;
   children: ReactNode;
   actions: ReactNode;
   onCancel: () => void;
+  wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -21,7 +23,7 @@ export function Dialog({
     <dialog
       ref={ref}
       aria-label={title}
-      className="m-auto w-[min(90vw,32rem)] rounded border border-line bg-raised p-5 text-ink shadow-xl backdrop:bg-black/40"
+      className={`m-auto ${wide ? "w-[min(90vw,44rem)]" : "w-[min(90vw,32rem)]"} rounded border border-line bg-raised p-5 text-ink shadow-xl backdrop:bg-black/40`}
       onCancel={(event) => {
         event.preventDefault();
         onCancel();

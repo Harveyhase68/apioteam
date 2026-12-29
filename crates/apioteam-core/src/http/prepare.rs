@@ -221,6 +221,17 @@ fn url(content: &RequestContent) -> Result<Url> {
     Ok(url)
 }
 
+/// Separates an address from its parameters, like `splitUrl` in the interface.
+pub fn split_url(text: &str) -> (String, Vec<Field>) {
+    let (address, fragment) = text.find('#').map_or((text, ""), |at| text.split_at(at));
+    let Some((address, query)) = address.split_once('?') else { return (text.into(), Vec::new()) };
+    let field = |part: &str| {
+        let (name, value) = part.split_once('=').map_or((part, None), |(name, value)| (name, Some(value)));
+        Field { name: name.into(), value: value.map(Into::into), enabled: true, description: String::new() }
+    };
+    (format!("{address}{fragment}"), query.split('&').map(field).collect())
+}
+
 fn join_fields(fields: &[Field]) -> String {
     let value = |text: &str| text.replace('&', "%26").replace('#', "%23");
     let parts = fields.iter().filter(|field| field.enabled).map(|field| {
@@ -312,12 +323,22 @@ impl Redactor {
     }
 }
 
-fn is_sensitive(name: &str) -> bool {
-    let name = name.to_ascii_lowercase().replace(['-', '_'], "");
-    ["authorization", "cookie", "apikey", "token", "secret", "password", "signature"]
-        .iter()
-        .any(|word| name.contains(word))
-        || name == "key"
+/// Names of fields that usually contain a credential.
+pub fn is_sensitive(name: &str) -> bool {
+    const WORDS: [&str; 10] = [
+        "authorization",
+        "cookie",
+        "apikey",
+        "accesskey",
+        "privatekey",
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "signature",
+    ];
+    let name = name.to_ascii_lowercase().replace(['-', '_', ' '], "");
+    WORDS.iter().any(|word| name.contains(word)) || matches!(name.as_str(), "key" | "pwd")
 }
 
 #[cfg(test)]
