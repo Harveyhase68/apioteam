@@ -38,6 +38,8 @@ pub enum Error {
     InvalidPlace,
     #[error("“{0}” is in the trash as well. Restore it first.")]
     ParentDeleted(String),
+    #[error("The place of this item was deleted on all computers, so it can only be deleted as well.")]
+    PlaceDeleted,
     #[error("The saved request changed while you were editing it. Your draft is kept.")]
     DraftOutdated,
     /// The request cannot be sent as it is; the text says what to change.
@@ -82,7 +84,7 @@ impl Error {
             Self::NotFound => "not_found",
             Self::NameMissing => "name_missing",
             Self::FolderMissing(_) => "folder_missing",
-            Self::InvalidPlace => "invalid_place",
+            Self::InvalidPlace | Self::PlaceDeleted => "invalid_place",
             Self::ParentDeleted(_) => "parent_deleted",
             Self::DraftOutdated => "draft_outdated",
             Self::InvalidRequest(_) => "invalid_request",

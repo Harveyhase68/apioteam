@@ -560,7 +560,12 @@ impl World {
                     match resolve(&transaction, client.id, id, &choice) {
                         Ok(()) => transaction.commit().unwrap(),
                         // Something else has to be decided first. The draft stays.
-                        Err(Error::ParentDeleted(_) | Error::NotFound | Error::InvalidPlace) => {}
+                        Err(
+                            Error::ParentDeleted(_)
+                            | Error::NotFound
+                            | Error::InvalidPlace
+                            | Error::PlaceDeleted,
+                        ) => {}
                         Err(error) => panic!("{choice:?}: {error}"),
                     }
                 }
@@ -595,7 +600,9 @@ impl World {
                     resolved += 1;
                 }
                 // Something else has to be decided first.
-                Err(Error::ParentDeleted(_) | Error::NotFound | Error::InvalidPlace) => {}
+                Err(
+                    Error::ParentDeleted(_) | Error::NotFound | Error::InvalidPlace | Error::PlaceDeleted,
+                ) => {}
                 Err(error) => panic!("{conflict:?} {choice:?}: {error}"),
             }
         }

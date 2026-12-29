@@ -409,3 +409,34 @@ async fn a_change_stays_if_the_item_was_moved_elsewhere() {
     assert_eq!(two.read(move |db| Ok(db.query_row(kept, [], |row| row.get::<_, i64>(0))?)).await, 1);
     assert!(file(other).exists() && !file(project).exists());
 }
+
+#[tokio::test]
+async fn keeping_one_item_does_not_take_back_another_decision() {
+    let [shared, _] = places().await;
+    let (one, two) = (Computer::new(&shared.place).await, Computer::new(&shared.place).await);
+    let [_, collection, first] = one.project().await;
+    let second = one.create(ObjectKind::Request, Some(collection), "Second").await;
+    one.edit(second, "https://example.com/2").await;
+    one.sync().await;
+    two.sync().await;
+
+    // Deleted together, and already removed from the trash.
+    for id in [first, second] {
+        two.act(Action::Delete { id }).await;
+    }
+    two.write(|db, _| {
+        db.execute_batch("UPDATE tombstone SET deleted_at = 1; DELETE FROM request;")?;
+        Ok(())
+    })
+    .await;
+    one.edit(first, "https://example.com/new").await;
+    one.edit(second, "https://example.com/new").await;
+    one.sync().await;
+    assert_eq!(two.sync().await.conflicts, 2);
+    two.resolve(first, Resolution::Delete).await;
+    two.resolve(second, Resolution::Keep).await;
+    two.sync().await;
+    one.sync().await;
+    assert!(!one.exists(first).await && !two.exists(first).await);
+    assert!(one.exists(second).await && two.exists(second).await);
+}

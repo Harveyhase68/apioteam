@@ -355,7 +355,20 @@ pub fn resolve(connection: &Connection, client: Uuid, id: Uuid, resolution: &Res
                 accept_deletion(connection, *id, &inside.hash)?;
             }
         }
-        (ConflictReason::DeletedLocally, Resolution::Keep) => take_back(connection, client, repository, id)?,
+        (ConflictReason::DeletedLocally, Resolution::Keep) => {
+            // Its container was deleted for everybody, so there is no place for it any more.
+            if let Some(remote) = &remote
+                && let Some(parent) = remote.parent()
+                && connection
+                    .prepare_cached(
+                        "SELECT 1 FROM tombstone WHERE object_id = ?1 AND global_revision IS NOT NULL",
+                    )?
+                    .exists([parent.to_string()])?
+            {
+                return Err(Error::PlaceDeleted);
+            }
+            take_back(connection, client, repository, id)?;
+        }
         _ => return Err(Error::InvalidPlace),
     }
     let name = match resolution {
@@ -438,9 +451,11 @@ fn take_back(connection: &Connection, client: Uuid, repository: Uuid, id: Uuid) 
     match library::apply(connection, client, Action::Restore { id }) {
         Err(Error::NotFound) => {
             // Already removed from the trash; the remote still has everything.
+            // Deletions that the user has confirmed stay.
             let mut statement = connection.prepare_cached(
                 "DELETE FROM tombstone WHERE global_revision IS NULL AND deleted_at =
                      (SELECT deleted_at FROM tombstone WHERE object_id = ?1)
+                 AND (object_id = ?1 OR accepted_hash IS NULL)
                  AND object_id NOT IN (SELECT id FROM project UNION ALL SELECT id FROM collection
                                        UNION ALL SELECT id FROM request) RETURNING object_id",
             )?;
