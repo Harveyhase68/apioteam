@@ -202,11 +202,12 @@ async fn attempt_run(
 
     fetch_assets(store, provider, repository, &remote, report).await?;
     // Files of deleted items can be left over when two clients write at the same time.
-    let nothing_to_push = merged.push.is_empty()
-        && merged.push_deleted.is_empty()
-        && remote.leftovers.is_empty()
-        && merged.obsolete.is_empty();
-    if !(nothing_to_push && remote.manifest.is_some())
+    let has_something_to_push = remote.manifest.is_none()
+        || !merged.push.is_empty()
+        || !merged.push_deleted.is_empty()
+        || !remote.leftovers.is_empty()
+        || !merged.obsolete.is_empty();
+    if has_something_to_push
         && !publish(store, provider, repository, client, &remote, &merged, report).await?
     {
         return Ok(false);
