@@ -50,7 +50,7 @@ export function ShortcutSettings() {
               <td>
                 <button
                   type="button"
-                  aria-label={`Change shortcut for ${commands[command].label}`}
+                  aria-label={`Change shortcut for ${commands[command].label}, ${comboFor(command, custom)}`}
                   className="min-w-36 rounded border border-line bg-raised px-2 py-0.5 text-left hover:border-muted"
                   onClick={() => {
                     setProblem(null);

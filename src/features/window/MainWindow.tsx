@@ -64,6 +64,7 @@ export function MainWindow({ database }: { database: DatabaseInfo }) {
     <div className="flex h-full flex-col">
       <Header database={database} />
       <main className="min-h-0 flex-1">
+        <h1 className="sr-only">ApiOTeam</h1>
         <Panels
           id="window"
           direction="horizontal"

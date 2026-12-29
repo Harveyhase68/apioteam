@@ -43,7 +43,9 @@ export function VariableTable({
           <th className="w-[30%] px-2 py-1 font-normal">Name</th>
           <th className="px-2 py-1 font-normal">Value</th>
           <th className="w-16 px-2 py-1 font-normal">Secret</th>
-          <th className="w-9" aria-label="Remove" />
+          <th className="w-9">
+            <span className="sr-only">Remove</span>
+          </th>
         </tr>
       </thead>
       <tbody>

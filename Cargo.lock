@@ -93,7 +93,7 @@ dependencies = [
  "libc",
  "mime_guess",
  "pulldown-cmark",
- "quick-xml 0.38.4",
+ "quick-xml",
  "reqwest",
  "rusqlite",
  "serde",
@@ -2935,7 +2935,7 @@ checksum = "ee9ed0a8a14bf6932f200f29e14f7cd3e63d6a446d21af7429a9058c8d52376c"
 dependencies = [
  "base64 0.23.1",
  "indexmap 2.15.0",
- "quick-xml 0.43.0",
+ "quick-xml",
  "serde",
  "time",
 ]
@@ -3023,15 +3023,6 @@ name = "pulldown-cmark-escape"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
-
-[[package]]
-name = "quick-xml"
-version = "0.38.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b66c2058c55a409d601666cffe35f04333cf1013010882cec174a7467cd4e21c"
-dependencies = [
- "memchr",
-]
 
 [[package]]
 name = "quick-xml"

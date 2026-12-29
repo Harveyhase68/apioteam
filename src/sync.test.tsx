@@ -201,3 +201,24 @@ test("a folder that another program copies is recognized", async () => {
     }),
   );
 });
+
+test("a failure inside of a dialog is shown there, and the focus returns afterwards", async () => {
+  await start({
+    computer_name: () => "LAPTOP",
+    connect_repository: () => {
+      throw { code: "sync", message: "The access token is wrong." };
+    },
+  });
+  await click("On this computer");
+  const open = await screen.findByRole("button", { name: "Connect a repository…" });
+  act(() => open.focus());
+  await userEvent.keyboard("{Enter}");
+  const dialog = within(await screen.findByRole("dialog"));
+  await type(dialog.getByLabelText(/^Repository/), "me/apis");
+  await type(dialog.getByLabelText(/^Access token/), "abc");
+  await userEvent.click(dialog.getByRole("button", { name: "Connect" }));
+  expect((await dialog.findByRole("alert")).textContent).toContain("token is wrong");
+  await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(document.activeElement).toBe(open);
+  expect(screen.getByRole("alert")).toBeTruthy();
+});

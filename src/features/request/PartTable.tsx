@@ -25,11 +25,15 @@ export function PartTable({
     <table aria-label="Parts" className="w-full table-fixed border-collapse">
       <thead>
         <tr className="text-left text-muted">
-          <th className="w-8" aria-label="Enabled" />
+          <th className="w-8">
+            <span className="sr-only">Enabled</span>
+          </th>
           <th className="w-[28%] px-2 py-1 font-normal">Name</th>
           <th className="w-20 px-2 py-1 font-normal">Type</th>
           <th className="px-2 py-1 font-normal">Value</th>
-          <th className="w-9" aria-label="Remove" />
+          <th className="w-9">
+            <span className="sr-only">Remove</span>
+          </th>
         </tr>
       </thead>
       <tbody>

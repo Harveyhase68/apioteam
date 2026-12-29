@@ -33,7 +33,7 @@ export function DefaultHeaders({
 
   return (
     <>
-      <h3 className="mt-5 mb-1 font-semibold">Added automatically</h3>
+      <h2 className="mt-5 mb-1 font-semibold">Added automatically</h2>
       <table aria-label="Default headers" className="w-full table-fixed border-collapse">
         <tbody>
           {headers.map((header) => {

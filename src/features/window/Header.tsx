@@ -104,7 +104,7 @@ function Path() {
             <button
               type="button"
               aria-haspopup="listbox"
-              aria-label={`${kind}: ${node?.name ?? "none"}`}
+              aria-label={`${kind}: ${node?.name ?? `Choose ${kind}`}`}
               className={`truncate rounded px-1.5 py-0.5 hover:bg-hover ${node ? "font-semibold" : "text-muted"}`}
               onClick={(event) => setOpen({ at: below(event), level })}
             >

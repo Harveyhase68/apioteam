@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+publish = false
 repository.workspace = true
 
 [dependencies]
@@ -18,7 +19,7 @@ jsonwebtoken = { version = "12", features = ["aws_lc_rs"] }
 keyring = "4"
 mime_guess = { version = "2", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
-quick-xml = "0.38"
+quick-xml = "0.43"
 reqwest = { version = "0.13", default-features = false, features = ["http2", "json", "query", "rustls", "stream", "system-proxy"] }
 rusqlite = { version = "0.44", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }

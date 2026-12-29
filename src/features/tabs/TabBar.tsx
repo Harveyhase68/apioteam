@@ -86,6 +86,7 @@ export function TabBar() {
               role="tab"
               tabIndex={isActive ? 0 : -1}
               aria-selected={isActive}
+              aria-keyshortcuts="Delete"
               title={name}
               className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pl-3 -outline-offset-2"
               onPointerDown={(event) => startDrag(event, tab)}
@@ -103,7 +104,9 @@ export function TabBar() {
             <button
               type="button"
               tabIndex={-1}
-              aria-label={`Close ${name}`}
+              // For the mouse only: a tab list may only contain tabs, and they close with Delete.
+              aria-hidden="true"
+              title="Close"
               className="rounded px-1.5 text-muted hover:bg-selected hover:text-ink"
               onClick={() => void closeTab(tab)}
             >

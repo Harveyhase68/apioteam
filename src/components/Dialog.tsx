@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { useNotice } from "../state/notice";
 
 /** A modal question. Escape counts as `onCancel`; the button marked `data-default` gets the focus. */
 export function Dialog({
@@ -16,8 +17,17 @@ export function Dialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    ref.current?.showModal();
-    ref.current?.querySelector<HTMLElement>("[data-default]")?.focus();
+    const before = document.activeElement;
+    const dialog = ref.current;
+    dialog?.showModal();
+    dialog?.querySelector<HTMLElement>("[data-default]")?.focus();
+    // Everything outside of a modal dialog is out of reach, also for messages.
+    const { host } = useNotice.getState();
+    useNotice.setState({ host: dialog });
+    return () => {
+      useNotice.setState({ host });
+      if (before instanceof HTMLElement) before.focus();
+    };
   }, []);
   return (
     <dialog

@@ -9,6 +9,8 @@ export interface Notice {
 
 interface NoticeState {
   notice: Notice | null;
+  /** The dialog on top, which has to contain the message. */
+  host: HTMLElement | null;
   show: (notice: Notice) => void;
   dismiss: () => void;
 }
@@ -19,6 +21,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 /** One message at a time. Errors stay until they are dismissed. */
 export const useNotice = create<NoticeState>()((set) => ({
   notice: null,
+  host: null,
   show: (notice) => {
     clearTimeout(timer);
     set({ notice });

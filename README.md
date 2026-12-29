@@ -50,7 +50,7 @@ Requires [Rust](https://rustup.rs), Node.js 24 and the
 ```sh
 npm install
 npm run tauri dev      # run the application
-cargo test --workspace # backend tests; also regenerates src/api/generated
+cargo test --workspace # backend tests; also regenerates src/api/generated, so do not filter them
 npm test               # interface tests
 npm run lint
 ```
