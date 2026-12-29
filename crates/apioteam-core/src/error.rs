@@ -41,6 +41,8 @@ pub enum Error {
     /// The request cannot be sent as it is; the text says what to change.
     #[error("{0}")]
     InvalidRequest(String),
+    #[error("Sign in first: open Authentication and choose “Sign in”.")]
+    SignInRequired,
     #[error("This request is already being sent.")]
     AlreadySending,
     #[error("Database error: {0}")]
@@ -72,6 +74,7 @@ impl Error {
             Self::ParentDeleted(_) => "parent_deleted",
             Self::DraftOutdated => "draft_outdated",
             Self::InvalidRequest(_) => "invalid_request",
+            Self::SignInRequired => "sign_in_required",
             Self::AlreadySending => "already_sending",
             Self::Sqlite(_) => "sqlite",
             Self::Io(_) => "io",

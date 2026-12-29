@@ -183,7 +183,10 @@ mod tests {
                 token_secret: secret.clone(),
             },
             Auth::OAuth2 {
-                grant: OAuth2Grant::AuthorizationCode { authorization_url: "https://a.example".into() },
+                grant: OAuth2Grant::AuthorizationCode {
+                    authorization_url: "https://a.example".into(),
+                    redirect_port: None,
+                },
                 token_url: "https://t.example".into(),
                 client_id: "id".into(),
                 client_secret: Some(secret),

@@ -1,5 +1,5 @@
+use super::content::{commit_structure, copy_content};
 use super::order;
-use super::requests::{commit_structure, copy_content};
 use super::tree::{TreeNode, node, sort_name};
 use super::{Location, child_kind, locate, locate_existing, parent_column, table, uuid};
 use crate::domain::{ObjectKind, SortMode, now, to_millis};

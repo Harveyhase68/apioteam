@@ -5,7 +5,7 @@ type Handler = (args: Record<string, unknown>) => unknown;
 
 const emptyLibrary: Record<string, Handler> = {
   load_tree: () => [],
-  get_open_tabs: () => ({ requests: [], active: null }),
+  get_open_tabs: () => ({ items: [], active: null }),
   set_open_tabs: () => null,
 };
 
@@ -26,7 +26,8 @@ export function backend(handlers: Record<string, Handler>) {
   return calls;
 }
 
-export const content = (url = ""): RequestContent => ({
+export const content = (url = ""): RequestContent & { kind: "request" } => ({
+  kind: "request",
   method: "GET",
   url,
   query: [],
@@ -108,16 +109,13 @@ export function libraryBackend(nodes: TreeNode[], more: Record<string, Handler> 
     response_history: () => ({ responses: [], more: false }),
     view_response: () => ({ kind: "json", text: '{"a":1}', formatted: '{\n  "a": 1\n}', truncated: false }),
     load_tree: () => [...tree.values()],
-    get_request: (args) => ({
-      id: text(args),
-      name: text(args),
-      ...(drafts.get(text(args)) ?? committed(text(args))),
-    }),
+    get_content: (args) => drafts.get(text(args)) ?? committed(text(args)),
+    scope: () => ({ collection: [], project: [], headers: [] }),
     save_draft: (args) => {
       drafts.set(text(args), args["content"] as RequestContent);
       return state(text(args), ["modified"]);
     },
-    commit_request: (args) => {
+    commit_item: (args) => {
       saved.set(text(args), drafts.get(text(args)) ?? committed(text(args)));
       drafts.delete(text(args));
       return state(text(args), []);

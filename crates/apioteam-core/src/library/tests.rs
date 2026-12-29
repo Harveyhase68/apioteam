@@ -62,7 +62,7 @@ impl Library {
     }
 }
 
-fn content(url: &str) -> RequestContent {
+fn with_url(url: &str) -> RequestContent {
     RequestContent { url: url.into(), ..Default::default() }
 }
 
@@ -73,9 +73,12 @@ fn every_state_is_reported() {
     let id = lib.requests(collection, &["R"])[0];
     assert_eq!(lib.node(collection).states, []);
     assert_eq!(lib.node(id).states, [ItemState::New]);
-    assert_eq!(save_draft(&lib.db, id, &content("a")).unwrap().states, [ItemState::New, ItemState::Modified]);
+    assert_eq!(
+        save_draft(&lib.db, id, &with_url("a")).unwrap().states,
+        [ItemState::New, ItemState::Modified]
+    );
     assert_eq!(commit(&lib.db, lib.client, id).unwrap().states, []);
-    assert_eq!(save_draft(&lib.db, id, &content("b")).unwrap().states, [ItemState::Modified]);
+    assert_eq!(save_draft(&lib.db, id, &with_url("b")).unwrap().states, [ItemState::Modified]);
     assert_eq!(discard_draft(&lib.db, id).unwrap().states, []);
 
     let repository = Uuid::now_v7().to_string();
@@ -104,7 +107,7 @@ fn every_state_is_reported() {
             [&Uuid::now_v7().to_string(), &repository, &id.to_string()],
         )
         .unwrap();
-    save_draft(&lib.db, id, &content("c")).unwrap();
+    save_draft(&lib.db, id, &with_url("c")).unwrap();
     assert_eq!(lib.node(id).states, [ItemState::Conflict, ItemState::Modified]);
 }
 
@@ -118,7 +121,7 @@ fn only_commits_create_revisions() {
     commit(&lib.db, lib.client, id).unwrap();
     assert_eq!(lib.revision(id), 1, "saving without changes");
 
-    let mut edited = content("https://a.example");
+    let mut edited = with_url("https://a.example");
     edited.method = "PURGE".into();
     edited.query = vec![Field { name: "q".into(), value: None, enabled: false, description: String::new() }];
     let node = save_draft(&lib.db, id, &edited).unwrap();
@@ -129,7 +132,7 @@ fn only_commits_create_revisions() {
     assert_eq!(request(&lib.db, id).unwrap().content, edited);
     assert_eq!(lib.revision(id), 2);
 
-    save_draft(&lib.db, id, &content("x")).unwrap();
+    save_draft(&lib.db, id, &with_url("x")).unwrap();
     assert_eq!(save_draft(&lib.db, id, &edited).unwrap().states, [], "typing back removes the draft");
 }
 
@@ -140,7 +143,7 @@ fn a_draft_survives_renaming_and_moving() {
     let other = lib.create(ObjectKind::Collection, Some(project), "D");
     let id = lib.requests(collection, &["R"])[0];
     commit(&lib.db, lib.client, id).unwrap();
-    save_draft(&lib.db, id, &content("draft")).unwrap();
+    save_draft(&lib.db, id, &with_url("draft")).unwrap();
     lib.apply(Action::Rename { id, name: " New name ".into() });
     lib.apply(Action::Move { id, parent: other, position: Position::Sorted });
     assert_eq!(request(&lib.db, id).unwrap().content.url, "draft");
@@ -155,7 +158,7 @@ fn an_outdated_draft_is_kept_and_not_committed() {
     let (_, collection) = lib.collection();
     let id = lib.requests(collection, &["R"])[0];
     commit(&lib.db, lib.client, id).unwrap();
-    save_draft(&lib.db, id, &content("mine")).unwrap();
+    save_draft(&lib.db, id, &with_url("mine")).unwrap();
     // As a synchronization would do it.
     lib.db.execute("UPDATE request SET revision = 5", []).unwrap();
     assert!(matches!(commit(&lib.db, lib.client, id), Err(Error::DraftOutdated)));
@@ -195,7 +198,7 @@ fn every_action_can_be_undone_and_redone() {
     let other = lib.create(ObjectKind::Collection, Some(project), "D");
     let ids = lib.requests(collection, &["a", "b", "c"]);
     commit(&lib.db, lib.client, ids[1]).unwrap();
-    save_draft(&lib.db, ids[2], &content("draft")).unwrap();
+    save_draft(&lib.db, ids[2], &with_url("draft")).unwrap();
     let visible = |nodes: &[TreeNode]| {
         // Keys only matter while the order is manual.
         let mut nodes = nodes.to_vec();
@@ -257,8 +260,8 @@ fn emptying_the_trash_removes_content_but_reserves_the_ids() {
     let lib = Library::new();
     let (project, collection) = lib.collection();
     let ids = lib.requests(collection, &["a", "b"]);
-    save_draft(&lib.db, ids[0], &content("draft")).unwrap();
-    save_draft(&lib.db, ids[1], &content("draft")).unwrap();
+    save_draft(&lib.db, ids[0], &with_url("draft")).unwrap();
+    save_draft(&lib.db, ids[1], &with_url("draft")).unwrap();
     lib.apply(Action::Delete { id: ids[0] });
     remove_expired(&lib.db).unwrap();
     assert_eq!(trash(&lib.db).unwrap().len(), 1, "not yet 30 days old");
@@ -303,11 +306,11 @@ fn open_tabs_are_remembered_without_deleted_requests() {
     let lib = Library::new();
     let (_, collection) = lib.collection();
     let ids = lib.requests(collection, &["a", "b", "c"]);
-    let tabs = OpenTabs { requests: vec![ids[2], ids[0], ids[1]], active: Some(ids[0]) };
+    let tabs = OpenTabs { items: vec![ids[2], ids[0], ids[1]], active: Some(ids[0]) };
     set_open_tabs(&lib.db, &tabs).unwrap();
     assert_eq!(open_tabs(&lib.db).unwrap(), tabs);
     lib.apply(Action::Delete { id: ids[0] });
-    assert_eq!(open_tabs(&lib.db).unwrap(), OpenTabs { requests: vec![ids[2], ids[1]], active: None });
+    assert_eq!(open_tabs(&lib.db).unwrap(), OpenTabs { items: vec![ids[2], ids[1]], active: None });
 }
 
 #[test]
@@ -327,7 +330,7 @@ fn ten_thousand_requests_stay_fast() {
     let whole_tree = start.elapsed();
     let start = std::time::Instant::now();
     let id = Uuid::parse_str("019b6a13-3c00-7d41-8e55-000000005000").unwrap();
-    save_draft(&lib.db, id, &content("x")).unwrap();
+    save_draft(&lib.db, id, &with_url("x")).unwrap();
     let one_draft = start.elapsed();
     println!("tree {whole_tree:?}, draft {one_draft:?}");
     // Generous, because tests run unoptimized; a full scan per row would take minutes.
@@ -339,10 +342,10 @@ fn a_copy_has_the_same_content_drafts_and_order() {
     let lib = Library::new();
     let (project, collection) = lib.collection();
     let ids = lib.requests(collection, &["new", "saved", "edited"]);
-    save_draft(&lib.db, ids[1], &content("saved")).unwrap();
+    save_draft(&lib.db, ids[1], &with_url("saved")).unwrap();
     commit(&lib.db, lib.client, ids[1]).unwrap();
     commit(&lib.db, lib.client, ids[2]).unwrap();
-    let edited = RequestContent { method: "POST".into(), ..content("draft") };
+    let edited = RequestContent { method: "POST".into(), ..with_url("draft") };
     save_draft(&lib.db, ids[2], &edited).unwrap();
     let before = lib.snapshot();
 
@@ -370,8 +373,8 @@ fn a_copy_has_the_same_content_drafts_and_order() {
     assert_eq!(request(&lib.db, find("edited").id).unwrap().content, edited);
 
     // Independent of the original, and undone as a whole.
-    save_draft(&lib.db, find("saved").id, &content("other")).unwrap();
-    assert_eq!(request(&lib.db, ids[1]).unwrap().content, content("saved"));
+    save_draft(&lib.db, find("saved").id, &with_url("other")).unwrap();
+    assert_eq!(request(&lib.db, ids[1]).unwrap().content, with_url("saved"));
     let undone = lib.apply(copied.undo);
     assert_eq!(undone.removed.len(), 5);
     assert_eq!(lib.snapshot(), before);
@@ -389,4 +392,34 @@ fn copies_are_numbered_and_stay_next_to_the_original() {
     assert_eq!(copy(ids[1]).updated.last().unwrap().name, "a - copy 2");
     assert_eq!(copy(first.id).updated.last().unwrap().name, "a - copy 3");
     assert_eq!(lib.manual_order(collection), "aa - copy 2a - copya - copy 3b");
+}
+
+#[test]
+fn containers_have_drafts_too() {
+    let lib = Library::new();
+    let (project, collection) = lib.collection();
+    let variable = crate::domain::Variable {
+        name: "base".into(),
+        value: crate::domain::SecretOrText::Text("https://x.test".into()),
+    };
+    let edited = crate::domain::Content::Collection(crate::domain::CollectionContent {
+        variables: vec![variable],
+        ..Default::default()
+    });
+    assert_eq!(save_draft(&lib.db, collection, edited.clone()).unwrap().states, [ItemState::Modified]);
+    // Changes made in the tree meanwhile are not reverted by the draft.
+    lib.apply(Action::SetSort { id: collection, sort: SortMode::Name });
+    lib.apply(Action::Rename { id: collection, name: "Renamed".into() });
+    let copy = lib.apply(Action::Copy { id: project });
+    commit(&lib.db, lib.client, collection).unwrap();
+    let node = lib.node(collection);
+    assert_eq!((node.sort, node.name.as_str(), node.states.len()), (Some(SortMode::Name), "Renamed", 0));
+    let variables = |id| match content(&lib.db, id).unwrap() {
+        crate::domain::Content::Collection(content) => content.variables,
+        _ => panic!("not a collection"),
+    };
+    let copied = copy.updated.iter().find(|n| n.kind == ObjectKind::Collection).unwrap();
+    assert_eq!(copied.states, [ItemState::Modified]);
+    assert_eq!((variables(collection).len(), variables(copied.id).len()), (1, 1));
+    assert!(save_draft(&lib.db, project, edited).is_err(), "wrong kind");
 }

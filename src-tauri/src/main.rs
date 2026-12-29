@@ -26,9 +26,9 @@ fn main() {
             commands::set_preferences,
             commands::load_tree,
             commands::apply_action,
-            commands::get_request,
+            commands::get_content,
             commands::save_draft,
-            commands::commit_request,
+            commands::commit_item,
             commands::discard_draft,
             commands::list_trash,
             commands::empty_trash,
@@ -43,13 +43,21 @@ fn main() {
             commands::save_response_body,
             commands::delete_response,
             commands::clear_history,
+            commands::scope,
+            commands::protect_secret,
+            commands::reveal_secret,
+            commands::token_status,
+            commands::sign_in,
+            commands::forget_token,
         ])
         .setup(|app| {
             let folders = folders::choose(app.handle())?;
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("ApiOTeam")
                 .inner_size(1280.0, 800.0)
-                .min_inner_size(720.0, 480.0);
+                .min_inner_size(720.0, 480.0)
+                // It would remember typed tokens in plain text.
+                .general_autofill_enabled(false);
             if let Some(folder) = folders.webview {
                 window = window.data_directory(folder);
             }

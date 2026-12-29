@@ -12,7 +12,7 @@ export function ClosePrompt({ prompt }: { prompt: Prompt }) {
   const answer = (choice: Parameters<typeof answerClosePrompt>[0]) => () => void answerClosePrompt(choice);
   return (
     <Dialog
-      title={one ? `Save changes to “${name}”?` : `Save changes to ${prompt.ids.length} requests?`}
+      title={one ? `Save changes to “${name}”?` : `Save changes to ${prompt.ids.length} items?`}
       onCancel={answer("cancel")}
       actions={
         <>
@@ -38,7 +38,7 @@ export function ClosePrompt({ prompt }: { prompt: Prompt }) {
         </ul>
       )}
       <p className="text-muted">
-        A draft stays on this computer and is there the next time you open the request. It becomes part of the
+        A draft stays on this computer and is there the next time you open the item. It becomes part of the
         project only when you save it.
       </p>
     </Dialog>

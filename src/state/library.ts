@@ -1,18 +1,29 @@
 import { create } from "zustand";
 import * as api from "../api";
-import type { Action, Applied, ObjectKind, RequestContent, TreeNode } from "../api";
+import type {
+  Action,
+  Applied,
+  CollectionContent,
+  Content,
+  ObjectKind,
+  ProjectContent,
+  RequestContent,
+  SecretOrText,
+  TreeNode,
+} from "../api";
 import { inform, reportError } from "./notice";
 import { enqueue, queueIdle } from "./queue";
+import { secretsEntered } from "./secrets";
 import { groupChildren, pathTo, type Nodes } from "./tree";
 
 export type SpecialTab = "settings" | "trash";
 export const isSpecial = (tab: string): tab is SpecialTab => tab === "settings" || tab === "trash";
 
-/** An open request. History belongs to the session and is not stored. */
+/** An open item. History belongs to the session and is not stored. */
 interface Editing {
-  content: RequestContent;
-  past: RequestContent[];
-  future: RequestContent[];
+  content: Content;
+  past: Content[];
+  future: Content[];
   /** Consecutive edits of the same field are undone together. */
   last: { field: string; time: number } | null;
 }
@@ -23,6 +34,8 @@ export interface ClosePrompt {
   ids: string[];
 }
 export type CloseChoice = "save" | "keep" | "discard" | "cancel";
+
+type ContentChange = Partial<RequestContent> | Partial<ProjectContent> | Partial<CollectionContent>;
 
 interface LibraryState {
   nodes: Nodes;
@@ -60,7 +73,9 @@ interface LibraryState {
   stepTab: (step: 1 | -1) => Promise<void>;
   moveTab: (tab: string, index: number) => void;
 
-  edit: (id: string, field: string, change: Partial<RequestContent>) => void;
+  edit: (id: string, field: string, change: ContentChange) => void;
+  /** Changes, adds or (without a value) deletes a variable of a project or collection. */
+  setVariable: (container: string, name: string, value: SecretOrText | null) => Promise<void>;
   undoEdit: (id: string) => void;
   redoEdit: (id: string) => void;
   commit: (id: string) => Promise<boolean>;
@@ -107,13 +122,14 @@ export const useLibrary = create<LibraryState>()((set, get) => {
 
   const rememberTabs = () => {
     const { tabs, active } = get();
-    const requests = tabs.filter((tab) => !isSpecial(tab));
+    const items = tabs.filter((tab) => !isSpecial(tab));
     const current = active && !isSpecial(active) ? active : null;
-    void enqueue(() => api.setOpenTabs({ requests, active: current })).catch(reportError);
+    void enqueue(() => api.setOpenTabs({ items, active: current })).catch(reportError);
   };
 
   /** Writes a pending draft now. */
   const flush = async (id: string) => {
+    await secretsEntered();
     if (unsaved.has(id)) {
       clearTimeout(unsaved.get(id));
       unsaved.delete(id);
@@ -135,6 +151,7 @@ export const useLibrary = create<LibraryState>()((set, get) => {
     await queueIdle();
   };
   const flushAll = async () => {
+    await secretsEntered();
     for (const id of unsaved.keys()) await flush(id);
     await queueIdle();
   };
@@ -150,7 +167,7 @@ export const useLibrary = create<LibraryState>()((set, get) => {
   };
 
   const loadContent = async (id: string) => {
-    const { content } = splitRequest(await api.getRequest(id));
+    const content = await api.getContent(id);
     set({ editing: { ...get().editing, [id]: { content, past: [], future: [], last: null } } });
   };
 
@@ -190,14 +207,14 @@ export const useLibrary = create<LibraryState>()((set, get) => {
 
   const commit = async (id: string) => {
     await flush(id);
-    refresh(await enqueue(() => api.commitRequest(id)));
-    // Typing may have continued while the request was being saved.
+    refresh(await enqueue(() => api.commitItem(id)));
+    // Typing may have continued while the item was being saved.
     if (!unsaved.has(id)) touched.delete(id);
   };
 
   const discard = async (id: string) => {
     await flush(id);
-    const { content } = splitRequest(await api.getRequest(id));
+    const content = await api.getContent(id);
     refresh(await enqueue(() => api.discardDraft(id)));
     touched.delete(id);
     if (get().editing[id]) await loadContent(id);
@@ -223,7 +240,7 @@ export const useLibrary = create<LibraryState>()((set, get) => {
       touched = new Set();
       set({
         nodes: new Map(nodes.map((node) => [node.id, node])),
-        tabs: open.requests,
+        tabs: open.items,
         active: null,
         selected: null,
         renaming: null,
@@ -233,7 +250,7 @@ export const useLibrary = create<LibraryState>()((set, get) => {
         redoStack: [],
         closePrompt: null,
       });
-      const active = open.active ?? open.requests[0];
+      const active = open.active ?? open.items[0];
       if (active) await get().openTab(active);
     },
 
@@ -364,11 +381,33 @@ export const useLibrary = create<LibraryState>()((set, get) => {
       const now = Date.now();
       const merge = editing.last?.field === field && now - editing.last.time < MERGE_EDITS_MILLIS;
       setContent(id, {
-        content: { ...editing.content, ...change },
+        content: { ...editing.content, ...change } as Content,
         past: merge ? editing.past : [...editing.past, editing.content].slice(-MAX_HISTORY),
         future: [],
         last: { field, time: now },
       });
+    },
+    setVariable: async (container, name, value) => {
+      try {
+        await flush(container);
+        const content = await api.getContent(container);
+        if (content.kind === "request") return;
+        const others = content.variables.filter((variable) => variable.name.trim() !== name);
+        const index = content.variables.findIndex((variable) => variable.name.trim() === name);
+        if (value !== null) others.splice(index < 0 ? others.length : index, 0, { name, value });
+        if (get().editing[container]) {
+          get().edit(container, `variable.${name}`, { variables: others });
+          await flush(container);
+        } else {
+          // Complete in itself, so it is saved, unless other edits are waiting.
+          const pending = isModified(container);
+          const draft = { ...content, variables: others };
+          refresh(await enqueue(() => api.saveDraft(container, draft)));
+          if (!pending) await commit(container);
+        }
+      } catch (error) {
+        reportError(error);
+      }
     },
     undoEdit: (id) => {
       const editing = get().editing[id];
@@ -441,20 +480,3 @@ export const useLibrary = create<LibraryState>()((set, get) => {
     },
   };
 });
-
-/** Separates the editable content from what the tree manages. */
-function splitRequest(request: api.Request): { content: RequestContent } {
-  const {
-    id: _id,
-    revision: _revision,
-    created_at: _created,
-    updated_at: _updated,
-    updated_by: _by,
-    deleted: _deleted,
-    collection_id: _collection,
-    name: _name,
-    sort_key: _key,
-    ...content
-  } = request;
-  return { content };
-}

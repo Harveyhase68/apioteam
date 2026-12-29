@@ -229,6 +229,7 @@ function menuItems(node: TreeNode): (MenuItem | "separator")[] {
   }
   if (node.kind === "request")
     items.push({ label: "Open", hint: "Enter", run: () => void library.openTab(node.id) });
+  else items.push({ label: "Variables and settings", run: () => void library.openTab(node.id) });
   items.push({ label: "Rename", hint: "F2", run: () => library.setRenaming(node.id) });
   items.push({ label: "Make a copy", run: () => void library.copyItem(node.id) });
   if (node.sort) {

@@ -4,6 +4,7 @@ use crate::db::{Database, IfMissing, location, location::Paths, remove_files};
 use crate::http::Http;
 use crate::library;
 use crate::preferences::Preferences;
+use crate::secrets::{self, KeyStore, SystemKeys, Vault};
 use crate::{Error, Result};
 use rusqlite::{Connection, Transaction};
 use serde::Serialize;
@@ -35,13 +36,23 @@ pub struct MovedDatabase {
 
 pub struct App {
     pub(crate) http: Http,
+    vault: Arc<Vault>,
     paths: Paths,
     database: RwLock<Option<Database>>,
 }
 
 impl App {
     pub fn new(paths: Paths) -> Arc<Self> {
-        Arc::new(Self { http: Http::default(), paths, database: RwLock::new(None) })
+        Self::with_keys(paths, Box::new(SystemKeys))
+    }
+
+    pub fn with_keys(paths: Paths, keys: Box<dyn KeyStore>) -> Arc<Self> {
+        let vault = Arc::new(Vault::new(keys));
+        Arc::new(Self { http: Http::default(), vault, paths, database: RwLock::new(None) })
+    }
+
+    pub fn vault(&self) -> Arc<Vault> {
+        Arc::clone(&self.vault)
     }
 
     /// Opens the remembered database, or creates one on the first start.
@@ -163,7 +174,12 @@ impl App {
         })
         .await
         .map_err(|_| Error::Panicked)??;
-        opened.write(|transaction| library::remove_expired(transaction)).await?;
+        opened
+            .write(|transaction| {
+                library::remove_expired(transaction)?;
+                secrets::remove_unused(transaction)
+            })
+            .await?;
         let info = info(&opened);
         let previous = slot.replace(opened);
         let _ = tokio::task::spawn_blocking(move || drop(previous)).await;

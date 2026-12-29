@@ -2,11 +2,12 @@
 
 use apioteam_core::ErrorInfo;
 use apioteam_core::app::{App, DatabaseInfo, MovedDatabase};
-use apioteam_core::domain::{Request, RequestContent};
-use apioteam_core::http::{self, BodyView, DefaultHeader};
+use apioteam_core::domain::{Content, RequestContent};
+use apioteam_core::http::{self, BodyView, DefaultHeader, Scope, SignInStep, TokenStatus};
 use apioteam_core::library::{self, Action, Applied, OpenTabs, TrashItem, TreeNode};
 use apioteam_core::preferences::Preferences;
 use apioteam_core::responses::{self, HistoryPage, HistoryPosition, ResponseInfo};
+use apioteam_core::secrets::Protected;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
@@ -70,17 +71,17 @@ pub async fn apply_action(app: State<'_, AppState>, action: Action) -> Result<Ap
 }
 
 #[tauri::command]
-pub async fn get_request(app: State<'_, AppState>, id: Uuid) -> Result<Request> {
-    Ok(app.read(move |db| library::request(db, id)).await?)
+pub async fn get_content(app: State<'_, AppState>, id: Uuid) -> Result<Content> {
+    Ok(app.read(move |db| library::content(db, id)).await?)
 }
 
 #[tauri::command]
-pub async fn save_draft(app: State<'_, AppState>, id: Uuid, content: RequestContent) -> Result<TreeNode> {
-    Ok(app.write(move |db, _| library::save_draft(db, id, &content)).await?)
+pub async fn save_draft(app: State<'_, AppState>, id: Uuid, content: Content) -> Result<TreeNode> {
+    Ok(app.write(move |db, _| library::save_draft(db, id, content)).await?)
 }
 
 #[tauri::command]
-pub async fn commit_request(app: State<'_, AppState>, id: Uuid) -> Result<TreeNode> {
+pub async fn commit_item(app: State<'_, AppState>, id: Uuid) -> Result<TreeNode> {
     Ok(app.write(move |db, client| library::commit(db, client, id)).await?)
 }
 
@@ -110,8 +111,13 @@ pub async fn set_open_tabs(app: State<'_, AppState>, tabs: OpenTabs) -> Result<(
 }
 
 #[tauri::command]
-pub fn default_headers(content: RequestContent) -> Vec<DefaultHeader> {
-    http::default_headers(&content)
+pub async fn default_headers(
+    app: State<'_, AppState>,
+    id: Uuid,
+    content: RequestContent,
+) -> Result<Vec<DefaultHeader>> {
+    let vault = app.vault();
+    Ok(app.read(move |db| http::added_headers(db, &vault, id, &content)).await?)
 }
 
 /// `progress` receives the number of body bytes so far.
@@ -158,4 +164,48 @@ pub async fn delete_response(app: State<'_, AppState>, id: Uuid) -> Result<()> {
 #[tauri::command]
 pub async fn clear_history(app: State<'_, AppState>, request: Uuid) -> Result<()> {
     Ok(app.write(move |db, _| responses::clear_history(db, request)).await?)
+}
+
+/// The variables a project, collection or request can use from its parents.
+#[tauri::command]
+pub async fn scope(app: State<'_, AppState>, id: Uuid) -> Result<Scope> {
+    Ok(app.read(move |db| http::scope(db, id)).await?)
+}
+
+#[tauri::command]
+pub async fn protect_secret(app: State<'_, AppState>, text: String) -> Result<Protected> {
+    let vault = app.vault();
+    Ok(app.write(move |db, _| vault.protect(db, &text)).await?)
+}
+
+/// Nothing, if this computer does not have the value.
+#[tauri::command]
+pub async fn reveal_secret(app: State<'_, AppState>, id: Uuid) -> Result<Option<String>> {
+    let vault = app.vault();
+    Ok(app.read(move |db| vault.reveal(db, id)).await?)
+}
+
+#[tauri::command]
+pub async fn token_status(app: State<'_, AppState>, id: Uuid) -> Result<TokenStatus> {
+    let vault = app.vault();
+    Ok(app.read(move |db| http::token_status(db, &vault, id)).await?)
+}
+
+/// Opens the page to sign in and waits for the result. `steps` receives what
+/// the interface should show meanwhile.
+#[tauri::command]
+pub async fn sign_in(app: State<'_, AppState>, id: Uuid, steps: Channel<SignInStep>) -> Result<()> {
+    let show = move |step: SignInStep| {
+        // The address was checked to be a web page. If no browser opens, the
+        // interface still shows it.
+        let _ = tauri_plugin_opener::open_url(&step.url, None::<&str>);
+        let _ = steps.send(step);
+    };
+    Ok(http::sign_in(&app, id, show).await?)
+}
+
+#[tauri::command]
+pub async fn forget_token(app: State<'_, AppState>, id: Uuid) -> Result<()> {
+    let vault = app.vault();
+    Ok(app.write(move |db, _| http::forget_token(db, &vault, id)).await?)
 }

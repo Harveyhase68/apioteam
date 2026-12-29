@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import type { ObjectKind } from "../../api";
 import { Method } from "../../components/Method";
 import { StateMark } from "../../components/StateMark";
 import { isSpecial, useLibrary } from "../../state/library";
 
 const specialNames = { settings: "Settings", trash: "Trash" };
+const kindNames: Partial<Record<ObjectKind, string>> = { project: "Project", collection: "Collection" };
 const DRAG_THRESHOLD = 5;
 
 export function TabBar() {
@@ -63,7 +65,7 @@ export function TabBar() {
     <div
       ref={bar}
       role="tablist"
-      aria-label="Open requests"
+      aria-label="Open items"
       className="flex shrink-0 overflow-x-auto border-b border-line bg-base"
     >
       {tabs.map((tab) => {
@@ -94,6 +96,7 @@ export function TabBar() {
               onKeyDown={(event) => onKeyDown(event, tab)}
             >
               {node?.method && <Method method={node.method} />}
+              {node && node.kind !== "request" && <span className="text-muted">{kindNames[node.kind]}</span>}
               <span className="truncate">{name}</span>
               {node && <StateMark states={node.states} />}
             </div>

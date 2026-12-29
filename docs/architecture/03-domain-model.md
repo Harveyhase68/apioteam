@@ -38,7 +38,13 @@ the same hash, and no conflict is reported.
   definition keeps only its `secret_ref`.
 - Variables have a "secret" switch with the same effect.
 - Another client sees that a value is required, but not the value. The UI shows "needs a value on this device".
-- Secret values use a wrapper type whose `Debug` output is redacted, so they cannot reach a log by accident.
+- Types that hold resolved values have no `Debug`, so they cannot reach a log by accident.
+- A secret never changes: new text becomes a new `secret_ref`. Drafts, undo and copies therefore need no special treatment.
+  Unused secrets are removed when a database is opened.
+- They are encrypted with AES-256-GCM-SIV. The ID is authenticated, so entries cannot be exchanged. If the key exists but
+  cannot be read, it is never replaced; secrets then last for the session, and the interface says so.
+- Text typed into the interface must not be remembered by the web view. Its form autofill is switched off, because it stored
+  tokens in plain text.
 - Secrets typed in ordinary places, such as an `Authorization` header or a password in a URL, trigger a warning on commit
   and on export, with a one-click move into a secret.
 
@@ -60,5 +66,12 @@ added automatically and shown in the interface. All can be replaced. Host, Accep
 names are normalized (`X-Api-Key`), and there is no timing of the connection phases. None of this justifies an HTTP client of our
 own; if that changes, only the `http` module is affected.
 
-**History.** `sent` never contains credentials: values of headers and parameters whose names suggest one are replaced by
-`[redacted]`.
+**Headers** come from the request, then from the default headers of the project, then from the authentication, then from the
+automatic ones. The first with a name wins.
+
+**OAuth 2.0.** Tokens belong to the settings (flow, URLs, client, scopes), not to a request, so several requests share one sign-in.
+They are stored as secrets and renewed 30 seconds before they expire. The client secret is sent in the `Authorization` header
+and, if the server rejects that, in the body.
+
+**History.** `sent` never contains credentials: known secrets and the values of headers and parameters whose names suggest one
+are replaced by `[redacted]`. A server that repeats a secret in its answer is beyond this protection.

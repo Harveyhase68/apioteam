@@ -3,15 +3,45 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { DatabaseInfo, ErrorInfo, MovedDatabase, Preferences } from "./generated/app";
-import type { Request, RequestContent } from "./generated/domain";
-import type { BodyView, DefaultHeader, HistoryPage, HistoryPosition, ResponseInfo } from "./generated/http";
+import type { Content, RequestContent } from "./generated/domain";
+import type {
+  BodyView,
+  DefaultHeader,
+  HistoryPage,
+  HistoryPosition,
+  Protected,
+  ResponseInfo,
+  Scope,
+  SignInStep,
+  TokenStatus,
+} from "./generated/http";
 import type { Action, Applied, OpenTabs, TrashItem, TreeNode } from "./generated/library";
 
 export type { DatabaseInfo, ErrorInfo, MovedDatabase, Preferences, Theme } from "./generated/app";
 
 export type { Field, ObjectKind, Request, RequestContent, SortMode } from "./generated/domain";
-export type { Auth, Body, HeaderEntry, TextSyntax } from "./generated/domain";
-export type { BodyView, DefaultHeader, HistoryPage, HistoryPosition, ResponseInfo } from "./generated/http";
+export type {
+  Auth,
+  Body,
+  CollectionContent,
+  Content,
+  HeaderEntry,
+  ProjectContent,
+  SecretOrText,
+  TextSyntax,
+  Variable,
+} from "./generated/domain";
+export type {
+  BodyView,
+  DefaultHeader,
+  HistoryPage,
+  HistoryPosition,
+  Protected,
+  ResponseInfo,
+  Scope,
+  SignInStep,
+  TokenStatus,
+} from "./generated/http";
 export type {
   Action,
   Applied,
@@ -35,18 +65,27 @@ export const flushDatabase = () => invoke<void>("flush_database");
 
 export const loadTree = () => invoke<TreeNode[]>("load_tree");
 export const applyAction = (action: Action) => invoke<Applied>("apply_action", { action });
-export const getRequest = (id: string) => invoke<Request>("get_request", { id });
-export const saveDraft = (id: string, content: RequestContent) =>
-  invoke<TreeNode>("save_draft", { id, content });
-export const commitRequest = (id: string) => invoke<TreeNode>("commit_request", { id });
+export const getContent = (id: string) => invoke<Content>("get_content", { id });
+export const saveDraft = (id: string, content: Content) => invoke<TreeNode>("save_draft", { id, content });
+export const commitItem = (id: string) => invoke<TreeNode>("commit_item", { id });
 export const discardDraft = (id: string) => invoke<TreeNode>("discard_draft", { id });
 export const listTrash = () => invoke<TrashItem[]>("list_trash");
 export const emptyTrash = () => invoke<void>("empty_trash");
 export const getOpenTabs = () => invoke<OpenTabs>("get_open_tabs");
 export const setOpenTabs = (tabs: OpenTabs) => invoke<void>("set_open_tabs", { tabs });
 
-export const defaultHeaders = (content: RequestContent) =>
-  invoke<DefaultHeader[]>("default_headers", { content });
+export const defaultHeaders = (id: string, content: RequestContent) =>
+  invoke<DefaultHeader[]>("default_headers", { id, content });
+export const scope = (id: string) => invoke<Scope>("scope", { id });
+export const protectSecret = (text: string) => invoke<Protected>("protect_secret", { text });
+export const revealSecret = (id: string) => invoke<string | null>("reveal_secret", { id });
+export const tokenStatus = (id: string) => invoke<TokenStatus>("token_status", { id });
+export const forgetToken = (id: string) => invoke<void>("forget_token", { id });
+export const signIn = (id: string, onStep: (step: SignInStep) => void) => {
+  const steps = new Channel<SignInStep>();
+  steps.onmessage = onStep;
+  return invoke<void>("sign_in", { id, steps });
+};
 export const sendRequest = (id: string, onProgress: (bytes: number) => void) => {
   const progress = new Channel<number>();
   progress.onmessage = onProgress;

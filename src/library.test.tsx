@@ -1,12 +1,13 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
+import type { Variable } from "./api";
 import { App } from "./App";
 import { useApp } from "./state/app";
 import { useLibrary } from "./state/library";
 import { useNotice } from "./state/notice";
 import { useResponses } from "./state/responses";
-import { libraryBackend, node, response } from "./test-backend";
+import { content, libraryBackend, node, response } from "./test-backend";
 
 const initial = [
   useApp.getState(),
@@ -27,11 +28,11 @@ const nodes = () => [
   node("list", "request", "orders", { created_at: 2 }),
   node("create", "request", "orders", { created_at: 1 }),
 ];
-const open = { get_open_tabs: () => ({ requests: ["list", "create"], active: "list" }) };
+const open = { get_open_tabs: () => ({ items: ["list", "create"], active: "list" }) };
 
 const url = () => screen.getByRole<HTMLInputElement>("textbox", { name: "URL" });
 const tabNames = () =>
-  within(screen.getByRole("tablist", { name: "Open requests" }))
+  within(screen.getByRole("tablist", { name: "Open items" }))
     .getAllByRole("tab")
     .map((tab) => tab.title);
 const activeTab = () => screen.getAllByRole("tab", { selected: true })[0]?.title;
@@ -159,11 +160,11 @@ test("the tree is used with the keyboard", async () => {
 });
 
 test("deleting closes the tab, and undo brings the request back", async () => {
-  await start({ get_open_tabs: () => ({ requests: ["list"], active: "list" }) });
+  await start({ get_open_tabs: () => ({ items: ["list"], active: "list" }) });
   await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(4));
   screen.getByRole("tree").focus();
   await userEvent.keyboard("{Delete}");
-  await waitFor(() => expect(screen.queryByRole("tablist", { name: "Open requests" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("tablist", { name: "Open items" })).toBeNull());
   expect(screen.getAllByRole("treeitem")).toHaveLength(3);
   await userEvent.click(screen.getByRole("button", { name: "Undo" }));
   await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(4));
@@ -295,5 +296,90 @@ test("the text of a body stays when its type changes", async () => {
       syntax: "text",
       text: ["a", "b"],
     }),
+  );
+});
+
+const container = (variables: Variable[]) => ({
+  kind: "collection",
+  description: "",
+  variables,
+  settings: { sort: "newest" },
+});
+
+test("variables are marked and can be created where they are used", async () => {
+  const saved: unknown[] = [];
+  await start({
+    ...open,
+    scope: () => ({ collection: [], project: [{ name: "base", value: "https://x.test" }], headers: [] }),
+    get_content: ({ id }: Record<string, unknown>) =>
+      id === "list" ? content("{{base}}/{{nope}}") : container([]),
+    save_draft: ({ id, content: draft }: Record<string, unknown>) => {
+      saved.push([id, draft]);
+      return node("orders", "collection", "shop", { states: ["modified"] });
+    },
+    commit_item: ({ id }: Record<string, unknown>) => {
+      saved.push(id);
+      return node("orders", "collection", "shop");
+    },
+  });
+  await waitFor(() => {
+    const marks = [...document.querySelectorAll("mark")];
+    expect(marks.map((mark) => [mark.textContent, mark.dataset["known"]])).toEqual([
+      ["{{base}}", "true"],
+      ["{{nope}}", "false"],
+    ]);
+  });
+  act(() => url().focus());
+  url().setSelectionRange(12, 12);
+  fireEvent.click(url());
+  const popup = await screen.findByRole("region", { name: "Variable nope" });
+  await type(within(popup).getByRole("textbox", { name: "Value" }), "7");
+  await userEvent.click(within(popup).getByRole("button", { name: "Add to “orders”" }));
+  await waitFor(() => expect(saved.length).toBe(2));
+  expect(saved).toMatchObject([["orders", { variables: [{ name: "nope", value: "7" }] }], "orders"]);
+});
+
+test("a typed token is encrypted before it is stored or sent", async () => {
+  const order: string[] = [];
+  const library = await start({
+    ...open,
+    protect_secret: ({ text }: Record<string, unknown>) => {
+      order.push(`protect ${String(text)}`);
+      return { value: { secret_ref: "s1" }, permanent: true };
+    },
+    reveal_secret: () => "canary",
+    send_request: () => {
+      order.push(JSON.stringify(library.drafts.get("list")?.auth));
+      return response("r1");
+    },
+  });
+  await userEvent.click(screen.getByRole("tab", { name: /^Authentication/ }));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Type" }), "bearer");
+  await type(screen.getByLabelText("Token"), "canary{Control>}{Enter}{/Control}");
+  await waitFor(() => expect(order.length).toBe(2));
+  expect(order).toEqual(["protect canary", '{"type":"bearer","token":{"secret_ref":"s1"}}']);
+});
+
+test("a collection has its own tab with variables", async () => {
+  const drafts: Record<string, unknown>[] = [];
+  await start({
+    get_content: () => container([{ name: "a", value: "1" }]),
+    save_draft: ({ content: draft }: Record<string, unknown>) => {
+      drafts.push(draft as Record<string, unknown>);
+      return node("orders", "collection", "shop", { states: ["modified"] });
+    },
+    protect_secret: () => ({ value: { secret_ref: "s1" }, permanent: true }),
+    reveal_secret: () => "1",
+  });
+  await act(() => useLibrary.getState().openTab("orders"));
+  const table = await screen.findByRole("table", { name: "Variables" });
+  await userEvent.click(within(table).getByRole("checkbox", { name: "Keep a secret" }));
+  await type(within(table).getByLabelText("name 2"), "a");
+  expect(within(table).getByText(/This name is used above/)).toBeTruthy();
+  await waitFor(() =>
+    expect(drafts.at(-1)?.["variables"]).toEqual([
+      { name: "a", value: { secret_ref: "s1" } },
+      { name: "a", value: "" },
+    ]),
   );
 });

@@ -1,5 +1,7 @@
 //! Turns an edited request into exactly what is sent.
 
+use super::auth::header_name;
+use super::resolve::Scope;
 use crate::domain::{Body, Field, HeaderEntry, RequestContent, TextSyntax};
 use crate::{Error, Result};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -9,12 +11,14 @@ use ts_rs::TS;
 
 const USER_AGENT: &str = concat!("ApiOTeam/", env!("CARGO_PKG_VERSION"));
 
-#[derive(Debug, Clone)]
+/// Has no `Debug`, because it contains secrets.
 pub struct Prepared {
     pub method: Method,
     pub url: Url,
     pub headers: HeaderMap,
     pub body: Option<Vec<u8>>,
+    /// Headers to drop when another server is asked.
+    pub credentials: Vec<HeaderName>,
 }
 
 /// A header that is added without the user writing it.
@@ -26,7 +30,17 @@ pub struct DefaultHeader {
     pub value: Option<String>,
     /// Some are required by HTTP or by the HTTP library.
     pub removable: bool,
+    pub source: HeaderSource,
     pub state: DefaultHeaderState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "http.ts")]
+#[serde(rename_all = "snake_case")]
+pub enum HeaderSource {
+    Automatic,
+    Project,
+    Authentication,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -39,7 +53,60 @@ pub enum DefaultHeaderState {
     Replaced,
 }
 
-pub fn default_headers(content: &RequestContent) -> Vec<DefaultHeader> {
+/// Everything that is added to the headers of a request. `resolved` provides
+/// calculated values, unless something is still missing.
+pub fn added_headers(
+    scope: &Scope,
+    content: &RequestContent,
+    resolved: Option<&RequestContent>,
+) -> Vec<DefaultHeader> {
+    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    let own = |name: &str| content.headers.iter().any(|field| field.enabled && same(&field.name, name));
+    let removed = |name: &str| content.settings.removed_default_headers.iter().any(|other| same(other, name));
+    let inherited: Vec<_> =
+        scope.headers.iter().filter(|field| field.enabled && !field.name.trim().is_empty()).collect();
+    let authentication = header_name(&content.auth).filter(|name| !name.is_empty());
+
+    let mut values = resolved.unwrap_or(content).clone();
+    values.headers.clone_from(&content.headers);
+    let mut headers = default_headers(&values);
+    // Without the values of all variables, these are not known.
+    if resolved.is_none() {
+        for header in
+            headers.iter_mut().filter(|header| matches!(header.name.as_str(), "Host" | "Content-Length"))
+        {
+            header.value = None;
+        }
+    }
+    headers.retain(|header| {
+        let by_project =
+            inherited.iter().any(|field| same(&field.name, &header.name) && !removed(&field.name));
+        !by_project && !authentication.is_some_and(|name| same(name, &header.name))
+    });
+    let state = |name: &str, removable: bool| match () {
+        () if own(name) => DefaultHeaderState::Replaced,
+        () if removable && removed(name) => DefaultHeaderState::Removed,
+        () => DefaultHeaderState::Active,
+    };
+    headers.extend(inherited.into_iter().map(|field| DefaultHeader {
+        name: field.name.clone(),
+        value: field.value.clone(),
+        removable: true,
+        source: HeaderSource::Project,
+        state: state(&field.name, true),
+    }));
+    headers.extend(authentication.map(|name| DefaultHeader {
+        name: name.into(),
+        value: None,
+        removable: false,
+        source: HeaderSource::Authentication,
+        state: state(name, false),
+    }));
+    headers
+}
+
+/// Headers that HTTP needs or that servers usually expect.
+fn default_headers(content: &RequestContent) -> Vec<DefaultHeader> {
     let body = body(&content.body).ok().flatten();
     let host = url(content).ok().and_then(|url| host(&url));
     let mut headers = vec![
@@ -71,13 +138,14 @@ pub fn default_headers(content: &RequestContent) -> Vec<DefaultHeader> {
             name: name.into(),
             value,
             removable,
+            source: HeaderSource::Automatic,
             state: state(name, removable),
         })
         .collect()
 }
 
+/// `content` is resolved.
 pub fn prepare(content: &RequestContent) -> Result<Prepared> {
-    check_variables(content)?;
     let method = Method::from_bytes(content.method.as_bytes())
         .map_err(|_| Error::InvalidRequest("Enter a method, such as GET.".into()))?;
     let mut headers = HeaderMap::new();
@@ -97,10 +165,10 @@ pub fn prepare(content: &RequestContent) -> Result<Prepared> {
         }
     }
     let body = body(&content.body)?.map(|(bytes, _)| bytes);
-    Ok(Prepared { method, url: url(content)?, headers, body })
+    Ok(Prepared { method, url: url(content)?, headers, body, credentials: Vec::new() })
 }
 
-fn add_header(headers: &mut HeaderMap, name: &str, value: &str) -> Result<()> {
+pub fn add_header(headers: &mut HeaderMap, name: &str, value: &str) -> Result<()> {
     let invalid = |what| {
         Error::InvalidRequest(format!(
             "The {what} of the header “{name}” has characters that HTTP does not allow."
@@ -177,84 +245,86 @@ fn body(body: &Body) -> Result<Option<(Vec<u8>, Option<String>)>> {
     })
 }
 
-/// Sending `{{name}}` literally by accident would be confusing.
-fn check_variables(content: &RequestContent) -> Result<()> {
-    let fields = |fields: &[Field]| {
-        let mut used = fields.iter().filter(|field| field.enabled);
-        used.find_map(|field| {
-            variable(&field.name)
-                .or_else(|| variable(field.value.as_deref().unwrap_or_default()))
-                .map(String::from)
-        })
-    };
-    let body = match &content.body {
-        _ if content.settings.literal_body => None,
-        Body::Text { text, .. } => text.0.iter().find_map(|line| variable(line)).map(String::from),
-        Body::FormUrlEncoded { fields: form } => fields(form),
-        _ => None,
-    };
-    let found = variable(&content.url)
-        .map(String::from)
-        .or_else(|| fields(&content.query))
-        .or_else(|| fields(&content.headers))
-        .or(body);
-    match found {
-        Some(name) => Err(Error::InvalidRequest(format!("The variable “{name}” has no value."))),
-        None => Ok(()),
-    }
-}
-
-/// The name in the first `{{name}}`.
-fn variable(text: &str) -> Option<&str> {
-    let (_, rest) = text.split_once("{{")?;
-    let (name, after) = rest.split_once("}}")?;
-    let name = name.trim();
-    let valid = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || "_-.".contains(c));
-    if valid { Some(name) } else { variable(rest).or_else(|| variable(after)) }
-}
-
 pub fn host(url: &Url) -> Option<String> {
     let host = url.host_str()?;
     Some(url.port().map_or_else(|| host.into(), |port| format!("{host}:{port}")))
 }
 
-/// Headers for display and storage. Credentials never reach the history.
-pub fn entries(headers: &HeaderMap, redact: bool) -> Vec<HeaderEntry> {
+/// Headers for display and storage.
+pub fn entries(headers: &HeaderMap) -> Vec<HeaderEntry> {
     let entry = |(name, value): (&HeaderName, &HeaderValue)| {
-        let text = std::str::from_utf8(value.as_bytes());
-        if redact && is_sensitive(name.as_str()) {
-            // The scheme, such as "Bearer", helps when looking for a mistake.
-            let scheme = text.ok().filter(|_| name.as_str().ends_with("authorization"));
-            let scheme = scheme.and_then(|text| text.split_once(' ')).map(|(scheme, _)| format!("{scheme} "));
-            let value = scheme.unwrap_or_default() + "[redacted]";
-            return HeaderEntry { name: name.to_string(), value, value_hex: None };
-        }
-        let value_hex =
-            text.is_err().then(|| value.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect());
+        let hex = || value.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect();
         HeaderEntry {
             name: name.to_string(),
             value: String::from_utf8_lossy(value.as_bytes()).into_owned(),
-            value_hex,
+            value_hex: std::str::from_utf8(value.as_bytes()).is_err().then(hex),
         }
     };
     headers.iter().map(entry).collect()
 }
 
-/// The address without passwords and tokens.
-pub fn redact_url(url: &Url) -> String {
-    let mut url = url.clone();
-    if url.password().is_some() {
-        let _ = url.set_password(Some("redacted"));
+/// Keeps credentials out of the history: known secrets, and everything whose
+/// name suggests one.
+pub struct Redactor {
+    /// In all forms in which they can appear, longest first.
+    secrets: Vec<String>,
+}
+
+const REDACTED: &str = "[redacted]";
+
+impl Redactor {
+    pub fn new(secrets: &[String]) -> Self {
+        let mut forms: Vec<String> = secrets.to_vec();
+        for secret in secrets {
+            if let Ok(mut url) = Url::parse("http://x.test/") {
+                url.set_path(secret);
+                forms.push(url.path().trim_start_matches('/').into());
+                url.set_query(Some(&secret.replace('&', "%26").replace('#', "%23")));
+                forms.extend(url.query().map(Into::into));
+                url.query_pairs_mut().clear().append_key_only(secret);
+                forms.extend(url.query().map(Into::into));
+            }
+        }
+        forms.retain(|form| !form.is_empty());
+        forms.sort_by_key(|form| std::cmp::Reverse(form.len()));
+        forms.dedup();
+        Self { secrets: forms }
     }
-    let query = url.query().map(|query| {
-        let part = |part: &str| match part.split_once('=') {
-            Some((name, _)) if is_sensitive(name) => format!("{name}=[redacted]"),
-            _ => part.into(),
-        };
-        query.split('&').map(part).collect::<Vec<_>>().join("&")
-    });
-    url.set_query(query.as_deref());
-    url.into()
+
+    pub fn text(&self, text: &str) -> String {
+        self.secrets.iter().fold(text.into(), |text: String, secret| text.replace(secret, REDACTED))
+    }
+
+    pub fn headers(&self, headers: &HeaderMap) -> Vec<HeaderEntry> {
+        let mut entries = entries(headers);
+        for entry in &mut entries {
+            if is_sensitive(&entry.name) {
+                // The scheme, such as "Bearer", helps when looking for a mistake.
+                let scheme = entry.value.split_once(' ').filter(|_| entry.name.ends_with("authorization"));
+                entry.value = scheme.map(|(scheme, _)| format!("{scheme} ")).unwrap_or_default() + REDACTED;
+                entry.value_hex = None;
+            } else {
+                entry.value = self.text(&entry.value);
+            }
+        }
+        entries
+    }
+
+    pub fn url(&self, url: &Url) -> String {
+        let mut url = url.clone();
+        if url.password().is_some() {
+            let _ = url.set_password(Some("redacted"));
+        }
+        let query = url.query().map(|query| {
+            let part = |part: &str| match part.split_once('=') {
+                Some((name, _)) if is_sensitive(name) => format!("{name}={REDACTED}"),
+                _ => part.into(),
+            };
+            query.split('&').map(part).collect::<Vec<_>>().join("&")
+        });
+        url.set_query(query.as_deref());
+        self.text(url.as_str())
+    }
 }
 
 fn is_sensitive(name: &str) -> bool {
@@ -283,7 +353,7 @@ mod tests {
         prepare(content).unwrap().url.into()
     }
     fn message(content: &RequestContent) -> String {
-        prepare(content).unwrap_err().to_string()
+        prepare(content).err().unwrap().to_string()
     }
 
     #[test]
@@ -304,16 +374,8 @@ mod tests {
     fn mistakes_are_explained() {
         assert_eq!(message(&get(" ")), "Enter a URL.");
         assert!(message(&get("ftp://x.test")).contains("Use http or https"));
-        assert!(message(&get("http://x.test/{{ id }}")).contains("“id”"));
         let headers = vec![field("a b", Some("1"), true)];
         assert!(message(&RequestContent { headers, ..get("x.test") }).contains("“a b”"));
-        let mut content = RequestContent { body: json(r#"{"a": "{{b}}"}"#), ..get("x.test") };
-        assert!(message(&content).contains("“b”"));
-        content.settings.literal_body = true;
-        assert!(prepare(&content).is_ok());
-        content.body = json(r#"{"a":{"b":{}}}"#);
-        content.settings.literal_body = false;
-        assert!(prepare(&content).is_ok(), "nested braces are not variables");
     }
 
     #[test]
@@ -340,6 +402,25 @@ mod tests {
     }
 
     #[test]
+    fn headers_from_elsewhere_are_listed() {
+        let content = RequestContent {
+            url: "{{base}}/x".into(),
+            headers: vec![field("x-own", Some("1"), true)],
+            auth: crate::domain::Auth::Bearer { token: crate::domain::SecretOrText::Text(String::new()) },
+            body: json("{{a}}"),
+            ..Default::default()
+        };
+        let headers = vec![field("X-Own", Some("2"), true), field("accept", Some("text/*"), true)];
+        let list = added_headers(&Scope { headers, ..Default::default() }, &content, None);
+        let find = |name: &str| list.iter().find(|h| h.name == name).cloned().unwrap();
+        assert_eq!(find("X-Own").state, DefaultHeaderState::Replaced);
+        assert_eq!(find("accept").source, HeaderSource::Project);
+        assert!(!list.iter().any(|h| h.name == "Accept"), "the project replaces it");
+        assert_eq!(find("Authorization").source, HeaderSource::Authentication);
+        assert_eq!((find("Host").value, find("Content-Length").value), (None, None));
+    }
+
+    #[test]
     fn forms_are_encoded() {
         let fields = vec![field("a b", Some("ä&="), true), field("off", None, false)];
         let content = RequestContent { body: Body::FormUrlEncoded { fields }, ..get("x.test") };
@@ -348,13 +429,22 @@ mod tests {
 
     #[test]
     fn credentials_are_redacted() {
+        let redactor = Redactor::new(&["a b&ü/#".into()]);
         let mut headers = HeaderMap::new();
         for (name, value) in [("authorization", "Bearer canary"), ("x-api-key", "canary"), ("accept", "a")] {
             headers.append(name, HeaderValue::from_static(value));
         }
-        let values: Vec<_> = entries(&headers, true).into_iter().map(|h| h.value).collect();
+        let values: Vec<_> = redactor.headers(&headers).into_iter().map(|h| h.value).collect();
         assert_eq!(values, ["Bearer [redacted]", "[redacted]", "a"]);
         let url = Url::parse("https://me:canary@x.test/?access_token=canary&q=1").unwrap();
-        assert_eq!(redact_url(&url), "https://me:redacted@x.test/?access_token=[redacted]&q=1");
+        assert_eq!(redactor.url(&url), "https://me:redacted@x.test/?access_token=[redacted]&q=1");
+        // A secret in an ordinary place, in every way a URL may write it.
+        let content = RequestContent {
+            query: vec![field("q", Some("a b&ü/#"), true)],
+            ..get("https://x.test/a b&ü%2F%23/x")
+        };
+        let url = prepare(&content).unwrap().url;
+        assert!(redactor.url(&url).ends_with("?q=[redacted]"));
+        assert_eq!(redactor.text("failed for a b&ü/#."), "failed for [redacted].");
     }
 }

@@ -14,6 +14,7 @@ tauri-build = { version = "2.8", features = [] }
 apioteam-core = { path = "../crates/apioteam-core" }
 tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2.9"
+tauri-plugin-opener = "2.5"
 tauri-plugin-single-instance = "2.5"
 uuid = "1"
 

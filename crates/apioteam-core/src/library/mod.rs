@@ -1,20 +1,20 @@
 //! Projects, collections and requests in the database.
 //!
 //! Structural changes (create, rename, move, sort, delete) are committed at
-//! once and can be undone. The content of a request is edited as a draft.
+//! once and can be undone. Contents are edited as drafts.
 
 mod actions;
+mod content;
 mod order;
-mod requests;
 mod tabs;
 mod trash;
 mod tree;
 
 pub use actions::{Action, Applied, Position, apply};
-pub use requests::{commit, discard_draft, request, save_draft};
+pub use content::{commit, content, discard_draft, request, save_draft};
 pub use tabs::{OpenTabs, open_tabs, set_open_tabs};
 pub use trash::{TrashItem, empty_trash, remove_expired, trash};
-pub use tree::{ItemState, TreeNode, tree};
+pub use tree::{ItemState, TreeNode, node, tree};
 
 use crate::domain::ObjectKind;
 use crate::{Error, Result};

@@ -5,20 +5,22 @@ import { reportError } from "../../state/notice";
 
 /** What is sent without being written down, and how to change it. */
 export function DefaultHeaders({
+  request,
   content,
   onChange,
 }: {
+  request: string;
   content: RequestContent;
   onChange: (field: string, change: Partial<RequestContent>) => void;
 }) {
   const [headers, setHeaders] = useState<DefaultHeader[]>([]);
   useEffect(() => {
     let current = true;
-    api.defaultHeaders(content).then((next) => current && setHeaders(next), reportError);
+    api.defaultHeaders(request, content).then((next) => current && setHeaders(next), reportError);
     return () => {
       current = false;
     };
-  }, [content]);
+  }, [request, content]);
 
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   const toggle = (name: string, use: boolean) => {
@@ -35,15 +37,21 @@ export function DefaultHeaders({
       <table aria-label="Default headers" className="w-full table-fixed border-collapse">
         <tbody>
           {headers.map((header) => {
-            const { name, value, removable, state } = header;
+            const { name, value, removable, source, state } = header;
             const active = state === "active";
             return (
-              <tr key={name} className={active ? "" : "text-muted"}>
+              <tr key={`${source} ${name}`} className={active ? "" : "text-muted"}>
                 <td className="w-8 border border-line text-center">
                   <input
                     type="checkbox"
                     aria-label={`Send ${name}`}
-                    title={removable ? undefined : "Always sent. You can replace the value."}
+                    title={
+                      removable
+                        ? undefined
+                        : source === "authentication"
+                          ? "Change this under Authentication."
+                          : "Always sent. You can replace the value."
+                    }
                     className="align-middle accent-accent"
                     checked={active}
                     disabled={!removable || state === "replaced"}
@@ -56,10 +64,16 @@ export function DefaultHeaders({
                   {name}
                 </td>
                 <td className="border border-line px-2 py-1 font-mono text-xs break-all">
-                  {state === "replaced" ? "Replaced by your header" : (value ?? "Calculated when sending")}
+                  {state === "replaced"
+                    ? "Replaced by your header"
+                    : (value ??
+                      (source === "authentication" ? "From Authentication" : "Calculated when sending"))}
+                  {source === "project" && state !== "replaced" && (
+                    <span className="font-sans text-muted"> from the project</span>
+                  )}
                 </td>
                 <td className="w-24 border border-line text-center">
-                  {active && (
+                  {active && source !== "authentication" && (
                     <button
                       type="button"
                       aria-label={`Replace ${name}`}

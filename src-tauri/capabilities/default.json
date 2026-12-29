@@ -17,9 +17,9 @@
     "core:window:allow-destroy",
     "allow-load-tree",
     "allow-apply-action",
-    "allow-get-request",
+    "allow-get-content",
     "allow-save-draft",
-    "allow-commit-request",
+    "allow-commit-item",
     "allow-discard-draft",
     "allow-list-trash",
     "allow-empty-trash",
@@ -33,6 +33,12 @@
     "allow-view-response",
     "allow-save-response-body",
     "allow-delete-response",
-    "allow-clear-history"
+    "allow-clear-history",
+    "allow-scope",
+    "allow-protect-secret",
+    "allow-reveal-secret",
+    "allow-token-status",
+    "allow-sign-in",
+    "allow-forget-token"
   ]
 }

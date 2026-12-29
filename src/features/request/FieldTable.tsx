@@ -1,8 +1,9 @@
 import { useRef, type KeyboardEvent } from "react";
 import type { Field } from "../../api";
+import { VariableText } from "../../components/VariableText";
 
 const empty: Field = { name: "", value: "", enabled: true };
-const cell = "w-full bg-transparent px-2 py-1 font-mono text-xs -outline-offset-2";
+const cell = "w-full px-2 py-1 font-mono text-xs -outline-offset-2";
 
 /** Names and values with an extra row at the end for adding another one. */
 export function FieldTable({
@@ -53,20 +54,23 @@ export function FieldTable({
       <tbody>
         {rows.map((field, index) => {
           const isNew = index === fields.length;
-          const input = (column: "name" | "value" | "description", placeholder: string) => (
-            <td className="border border-line p-0">
-              <input
-                aria-label={`${column} ${index + 1}`}
-                data-cell={`${index}.${column}`}
-                spellCheck={column === "description"}
-                placeholder={isNew ? placeholder : undefined}
-                value={field[column] ?? ""}
-                className={`${cell} ${field.enabled ? "" : "text-muted line-through"}`}
-                onChange={(event) => change(index, { [column]: event.target.value }, column)}
-                onKeyDown={(event) => onKeyDown(event, index, column)}
-              />
-            </td>
-          );
+          const input = (column: "name" | "value" | "description", placeholder: string) => {
+            const Input = column === "description" ? "input" : VariableText;
+            return (
+              <td className="border border-line p-0">
+                <Input
+                  aria-label={`${column} ${index + 1}`}
+                  data-cell={`${index}.${column}`}
+                  spellCheck={column === "description"}
+                  placeholder={isNew ? placeholder : undefined}
+                  value={field[column] ?? ""}
+                  className={`${cell} bg-transparent ${field.enabled ? "" : "text-muted line-through"}`}
+                  onChange={(event) => change(index, { [column]: event.target.value }, column)}
+                  onKeyDown={(event) => onKeyDown(event, index, column)}
+                />
+              </td>
+            );
+          };
           return (
             // oxlint-disable-next-line react/no-array-index-key -- fields have no identity; duplicates are allowed
             <tr key={index}>

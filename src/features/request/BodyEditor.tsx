@@ -1,4 +1,5 @@
 import type { Body, TextSyntax } from "../../api";
+import { VariableText } from "../../components/VariableText";
 import { FieldTable } from "./FieldTable";
 
 type Choice = "none" | TextSyntax | "form";
@@ -53,13 +54,15 @@ export function BodyEditor({
       </fieldset>
       {body.type === "none" && <p className="text-muted">The request is sent without a body.</p>}
       {body.type === "text" && (
-        <textarea
-          aria-label="Body"
-          spellCheck={false}
-          value={body.text.join("\n")}
-          className="min-h-24 w-full flex-1 resize-none rounded border border-line bg-raised p-2 font-mono text-xs"
-          onChange={(event) => onChange({ ...body, text: event.target.value.split("\n") }, "text")}
-        />
+        <div className="min-h-24 flex-1 rounded border border-line bg-raised">
+          <VariableText
+            multiline
+            aria-label="Body"
+            value={body.text.join("\n")}
+            className="w-full resize-none p-2 font-mono text-xs"
+            onChange={(event) => onChange({ ...body, text: event.target.value.split("\n") }, "text")}
+          />
+        </div>
       )}
       {body.type === "form_url_encoded" && (
         <FieldTable

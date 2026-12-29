@@ -1,21 +1,30 @@
 //! Sends requests and stores what comes back.
 
+mod auth;
+mod oauth2;
 mod prepare;
+mod resolve;
 mod view;
 
-pub use prepare::{DefaultHeader, DefaultHeaderState, default_headers};
+pub use auth::JWT_ALGORITHMS;
+pub use oauth2::{SignInStep, TokenStatus};
+pub use prepare::{DefaultHeader, DefaultHeaderState, HeaderSource};
+pub use resolve::{Scope, is_variable, scope};
 pub use view::{BodyKind, BodyView, view};
 
 use crate::app::App;
 use crate::db::{Database, location};
-use crate::domain::{Outcome, Redirect, RequestContent, SentRequest, Timing, now, to_millis};
+use crate::domain::{Auth, Outcome, Redirect, RequestContent, SentRequest, Timing, now, to_millis};
 use crate::responses::{self, CHUNK_SIZE, ResponseInfo};
+use crate::secrets::Vault;
 use crate::{Error, Result, library};
 use async_compression::tokio::bufread::{BrotliDecoder, GzipDecoder, ZlibDecoder, ZstdDecoder};
 use futures_util::StreamExt;
-use prepare::{Prepared, entries, host, prepare, redact_url};
+use prepare::{Prepared, Redactor, entries, host, prepare};
 use reqwest::header::{self, HeaderMap, HeaderValue};
 use reqwest::{Client, Method, StatusCode, Url, Version, redirect::Policy};
+use resolve::Resolved;
+use rusqlite::Connection;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -104,6 +113,57 @@ impl Drop for Running<'_> {
     }
 }
 
+/// What is sent in addition to the headers the user wrote.
+pub fn added_headers(
+    connection: &Connection,
+    vault: &Vault,
+    request: Uuid,
+    content: &RequestContent,
+) -> Result<Vec<DefaultHeader>> {
+    let scope = scope(connection, request)?;
+    let resolved = resolve::resolve(connection, vault, &scope, content).ok();
+    Ok(prepare::added_headers(&scope, content, resolved.as_ref().map(|resolved| &resolved.content)))
+}
+
+/// Whether there is an OAuth 2.0 token for the settings of a request.
+pub fn token_status(connection: &Connection, vault: &Vault, request: Uuid) -> Result<TokenStatus> {
+    match resolved_auth(connection, vault, request) {
+        // Incomplete settings have no token yet.
+        Err(Error::InvalidRequest(_)) => Ok(TokenStatus::default()),
+        auth => oauth2::status(connection, vault, &auth?),
+    }
+}
+
+pub fn forget_token(connection: &Connection, vault: &Vault, request: Uuid) -> Result<()> {
+    oauth2::forget(connection, &resolved_auth(connection, vault, request)?)
+}
+
+fn resolved_auth(connection: &Connection, vault: &Vault, request: Uuid) -> Result<Auth> {
+    let content = library::request(connection, request)?.content;
+    // The rest of the request does not matter here and may be incomplete.
+    let content = RequestContent { auth: content.auth, settings: content.settings, ..Default::default() };
+    let scope = Scope { headers: Vec::new(), ..scope(connection, request)? };
+    Ok(resolve::resolve(connection, vault, &scope, &content)?.content.auth)
+}
+
+/// Gets an OAuth 2.0 token. `show` receives the page to open in the browser.
+/// Can be cancelled like sending.
+pub async fn sign_in(app: &App, request: Uuid, show: impl Fn(SignInStep) + Send) -> Result<()> {
+    let running = Running::start(&app.http, request)?;
+    let vault = app.vault();
+    let (auth, verify) = app
+        .read(move |db| {
+            let settings = library::request(db, request)?.content.settings;
+            Ok((resolved_auth(db, &vault, request)?, settings.verify_tls.unwrap_or(true)))
+        })
+        .await?;
+    let client = app.http.client(verify)?;
+    tokio::select! {
+        done = oauth2::sign_in(app, &client, &auth, show) => done,
+        () = running.stopped() => Err(Error::InvalidRequest("The sign-in was cancelled.".into())),
+    }
+}
+
 /// Sends the request as it is shown, including unsaved edits. `progress`
 /// receives the number of body bytes so far.
 ///
@@ -113,9 +173,25 @@ pub async fn send(app: &App, request: Uuid, progress: impl Fn(u64) + Send) -> Re
     // Also keeps the database from being moved in the meantime.
     let database = app.database().await?;
     let running = Running::start(&app.http, request)?;
-    let content = database.read(move |db| library::request(db, request)).await?.content;
-    let prepared = prepare(&content)?;
+    let vault = app.vault();
+    let Resolved { content, mut secrets } = database
+        .read(move |db| {
+            let content = library::request(db, request)?.content;
+            resolve::resolve(db, &vault, &scope(db, request)?, &content)
+        })
+        .await?;
     let client = app.http.client(content.settings.verify_tls.unwrap_or(true))?;
+    let mut prepared = prepare(&content)?;
+    let token = match content.auth {
+        Auth::OAuth2 { .. } => tokio::select! {
+            token = oauth2::token(app, &client, &content.auth) => Some(token?),
+            () = running.stopped() => return Err(Error::InvalidRequest("Cancelled before sending.".into())),
+        },
+        _ => None,
+    };
+    auth::authorize(&mut prepared, &content.auth, token.as_deref())?;
+    secrets.extend(token);
+    let redactor = Redactor::new(&secrets);
 
     let started = Instant::now();
     let limit = content.settings.timeout_ms.filter(|ms| *ms > 0).map(Duration::from_millis);
@@ -142,7 +218,7 @@ pub async fn send(app: &App, request: Uuid, progress: impl Fn(u64) + Send) -> Re
         http_version: None,
         sent: SentRequest {
             method: prepared.method.to_string(),
-            url: redact_url(&prepared.url),
+            url: redactor.url(&prepared.url),
             headers: Vec::new(),
             redirects: Vec::new(),
         },
@@ -155,7 +231,7 @@ pub async fn send(app: &App, request: Uuid, progress: impl Fn(u64) + Send) -> Re
     };
 
     let mut sent = info.sent.clone();
-    let exchange = exchange(&client, prepared, &content, &mut sent);
+    let exchange = exchange(&client, prepared, &content, &redactor, &mut sent);
     let answer = tokio::select! {
         answer = exchange => answer.map_err(|error| (Outcome::Failed, error)),
         stopped = &mut interrupted => Err(stopped),
@@ -166,7 +242,7 @@ pub async fn send(app: &App, request: Uuid, progress: impl Fn(u64) + Send) -> Re
         Ok(response) => response,
         Err((outcome, error)) => {
             info.outcome = outcome;
-            info.error = Some(error);
+            info.error = Some(redactor.text(&error));
             info.timing.total_us = elapsed();
             let stored = info.clone();
             database.write(move |db| responses::insert(db, &stored, false)).await?;
@@ -177,7 +253,7 @@ pub async fn send(app: &App, request: Uuid, progress: impl Fn(u64) + Send) -> Re
     info.timing.first_byte_us = Some(elapsed());
     info.status = Some(response.status().as_u16());
     info.http_version = Some(version_name(response.version()).into());
-    info.headers = entries(response.headers(), false);
+    info.headers = entries(response.headers());
     let text = |name| response.headers().get(name).and_then(|value: &HeaderValue| value.to_str().ok());
     info.content_type = text(header::CONTENT_TYPE).map(Into::into);
     let encodings = text(header::CONTENT_ENCODING).unwrap_or_default().to_ascii_lowercase();
@@ -269,6 +345,7 @@ async fn exchange(
     client: &Client,
     mut request: Prepared,
     content: &RequestContent,
+    redactor: &Redactor,
     sent: &mut SentRequest,
 ) -> std::result::Result<reqwest::Response, String> {
     let follow = content.settings.follow_redirects.unwrap_or(true);
@@ -280,8 +357,8 @@ async fn exchange(
         }
         let built = builder.build().map_err(|error| describe(&error))?;
         sent.method = built.method().to_string();
-        sent.url = redact_url(built.url());
-        sent.headers = entries(&complete_headers(&request, built.headers()), true);
+        sent.url = redactor.url(built.url());
+        sent.headers = redactor.headers(&complete_headers(&request, built.headers()));
         let response = client.execute(built).await.map_err(|error| describe(&error))?;
         if response.version() == Version::HTTP_2 {
             sent.headers.retain(|header| header.name != "connection");
@@ -337,6 +414,9 @@ fn redirect(request: &mut Prepared, status: StatusCode, target: Url) {
     if target.origin() != request.url.origin() {
         // They were meant for the first server only.
         for name in [header::AUTHORIZATION, header::COOKIE, header::PROXY_AUTHORIZATION, header::HOST] {
+            request.headers.remove(name);
+        }
+        for name in request.credentials.drain(..) {
             request.headers.remove(name);
         }
     }

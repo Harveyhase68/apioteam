@@ -32,10 +32,11 @@ every row. Models survive a JSON round trip, including unknown fields.
 - ✔ Execution with streaming, cancellation, redirects, system proxy and TLS settings
 - ✔ Default headers, text and form bodies, a basic response view
 - ✔ Already from phase 4: chunked body storage and history with paging
-- Variables with highlighting and popover
-- Secrets and OS credential store **before** any authentication type
+- ✔ Variables with highlighting and popover
+- ✔ Secrets and OS credential store **before** any authentication type
 - Binary and multipart bodies, file handling (copying a request must copy its files), HEX editor
-- Authentication: API key, Basic, Bearer; then JWT, OAuth 2.0, OAuth 1.0
+- ✔ Authentication: API key, Basic, Bearer, JWT, OAuth 2.0, OAuth 1.0
+- ✔ Tabs for projects and collections: variables, default headers, description
 
 **Exit:** tested against a local server for every method, body type and authentication type, with the official OAuth 1.0 and PKCE test vectors.
 Canary secrets appear in no log, export or plain database column. A 5 GB upload runs with constant memory.

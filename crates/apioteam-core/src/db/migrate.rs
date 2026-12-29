@@ -4,7 +4,10 @@ use rusqlite::{Connection, TransactionBehavior};
 use std::path::Path;
 
 /// Forward-only. Never edit a released migration; add a new one.
-pub const MIGRATIONS: &[&str] = &[include_str!("../../migrations/0001_initial.sql")];
+pub const MIGRATIONS: &[&str] = &[
+    include_str!("../../migrations/0001_initial.sql"),
+    include_str!("../../migrations/0002_tabs_for_all_kinds.sql"),
+];
 
 /// "APIO", stored in the file header to recognise our databases.
 const APPLICATION_ID: i32 = 0x4150_494F;

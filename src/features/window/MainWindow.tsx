@@ -8,6 +8,7 @@ import { isSpecial, parentForNew, useLibrary } from "../../state/library";
 import { useResponses } from "../../state/responses";
 import { useShortcuts, type Command } from "../../state/shortcuts";
 import { pathTo } from "../../state/tree";
+import { ContainerEditor } from "../container/ContainerEditor";
 import { RequestEditor } from "../request/RequestEditor";
 import { HistoryPanel } from "../response/HistoryPanel";
 import { SettingsTab } from "../settings/SettingsTab";
@@ -30,7 +31,8 @@ export function MainWindow({ database }: { database: DatabaseInfo }) {
       new_project: () => library.createItem("project"),
       new_collection: () => library.createItem("collection"),
       new_request: () => library.createItem("request"),
-      send: () => active && !isSpecial(active) && useResponses.getState().send(active),
+      send: () =>
+        active && library.nodes.get(active)?.kind === "request" && useResponses.getState().send(active),
       save: () => active && !isSpecial(active) && library.commit(active),
       next_tab: () => library.stepTab(1),
       previous_tab: () => library.stepTab(-1),
@@ -77,7 +79,7 @@ function useUndoKeys(enabled: boolean) {
       if (!redo && key !== "z") return;
       const target = event.target instanceof Element ? event.target : null;
       const library = useLibrary.getState();
-      const editor = target?.closest("[data-request]")?.getAttribute("data-request");
+      const editor = target?.closest("[data-item]")?.getAttribute("data-item");
       if (editor) {
         event.preventDefault();
         if (redo) library.redoEdit(editor);
@@ -112,8 +114,9 @@ function Sidebar() {
 
 function WorkArea({ database }: { database: DatabaseInfo }) {
   const active = useLibrary((state) => state.active);
+  const kind = useLibrary((state) => (state.active ? state.nodes.get(state.active)?.kind : undefined));
   const tabs = <Tabs database={database} />;
-  if (active === null || isSpecial(active)) return tabs;
+  if (active === null || kind !== "request") return tabs;
   return (
     <Panels
       id="work"
@@ -134,6 +137,7 @@ function WorkArea({ database }: { database: DatabaseInfo }) {
 
 function Tabs({ database }: { database: DatabaseInfo }) {
   const active = useLibrary((state) => state.active);
+  const kind = useLibrary((state) => (state.active ? state.nodes.get(state.active)?.kind : undefined));
   return (
     <div className="flex h-full flex-col bg-panel">
       <TabBar />
@@ -144,8 +148,10 @@ function Tabs({ database }: { database: DatabaseInfo }) {
           <SettingsTab database={database} />
         ) : active === "trash" ? (
           <TrashTab />
-        ) : (
+        ) : kind === "request" ? (
           <RequestEditor key={active} id={active} />
+        ) : (
+          <ContainerEditor key={active} id={active} />
         )}
       </div>
     </div>

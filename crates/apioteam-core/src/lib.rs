@@ -8,5 +8,6 @@ pub mod http;
 pub mod library;
 pub mod preferences;
 pub mod responses;
+pub mod secrets;
 
 pub use error::{Error, ErrorInfo, Result};

@@ -27,6 +27,11 @@ export type CollectionContent = { description: string, variables: Array<Variable
 export type CollectionSettings = { sort: SortMode, };
 
 /**
+ * What the user edits in a tab.
+ */
+export type Content = { "kind": "project" } & ProjectContent | { "kind": "collection" } & CollectionContent | { "kind": "request" } & RequestContent;
+
+/**
  * Header, query parameter or form field. Order and duplicates are preserved.
  */
 export type Field = { name: string, 
@@ -83,7 +88,11 @@ recent_commits: Array<string>, updated_at: string,
  */
 projects: { [key in string]: string }, clients: { [key in string]: ClientEntry }, };
 
-export type OAuth2Grant = { "flow": "authorization_code", authorization_url: string, } | { "flow": "client_credentials" } | { "flow": "device_code", device_authorization_url: string, };
+export type OAuth2Grant = { "flow": "authorization_code", authorization_url: string, 
+/**
+ * For servers that only accept a registered address; otherwise any free port.
+ */
+redirect_port?: number, } | { "flow": "client_credentials" } | { "flow": "device_code", device_authorization_url: string, };
 
 export type ObjectKind = "project" | "collection" | "request" | "response";
 

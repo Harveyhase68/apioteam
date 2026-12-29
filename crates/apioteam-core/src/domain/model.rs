@@ -165,6 +165,23 @@ impl Default for RequestContent {
     }
 }
 
+/// What the user edits in a tab.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "domain.ts")]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // Never kept in large numbers.
+pub enum Content {
+    Project(ProjectContent),
+    Collection(CollectionContent),
+    Request(RequestContent),
+}
+
+impl From<&RequestContent> for Content {
+    fn from(content: &RequestContent) -> Self {
+        Self::Request(content.clone())
+    }
+}
+
 /// Header, query parameter or form field. Order and duplicates are preserved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "domain.ts")]
@@ -269,6 +286,10 @@ pub enum OAuth2Grant {
     /// Always uses PKCE with S256.
     AuthorizationCode {
         authorization_url: String,
+        /// For servers that only accept a registered address; otherwise any free port.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        redirect_port: Option<u16>,
     },
     ClientCredentials,
     DeviceCode {

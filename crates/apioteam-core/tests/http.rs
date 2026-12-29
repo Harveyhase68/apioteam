@@ -8,6 +8,7 @@ use apioteam_core::domain::*;
 use apioteam_core::http::{self, BodyKind};
 use apioteam_core::library::{self, Action};
 use apioteam_core::responses::{self, HistoryPosition, ResponseInfo};
+use apioteam_core::secrets::KeyStore;
 use async_compression::tokio::write as compress;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -64,6 +65,20 @@ fn answer(status: &str, headers: &str, body: &[u8]) -> Option<Vec<u8>> {
     Some([head.as_bytes(), body].concat())
 }
 
+/// Keeps the tests away from the credential store of this computer.
+#[derive(Default)]
+struct Keys(Mutex<Option<Vec<u8>>>);
+
+impl KeyStore for Keys {
+    fn load(&self) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+    fn save(&self, key: &[u8]) -> Result<(), String> {
+        *self.0.lock().unwrap() = Some(key.into());
+        Ok(())
+    }
+}
+
 struct Client {
     app: Arc<App>,
     collection: Uuid,
@@ -74,7 +89,8 @@ impl Client {
     async fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().to_path_buf();
-        let app = App::new(Paths { config_dir: path.clone(), data_dir: path });
+        let paths = Paths { config_dir: path.clone(), data_dir: path };
+        let app = App::with_keys(paths, Box::new(Keys::default()));
         app.open().await.unwrap();
         let mut parent = None;
         for kind in [ObjectKind::Project, ObjectKind::Collection] {
@@ -352,4 +368,209 @@ async fn the_history_is_read_in_pages_and_can_be_deleted() {
         })
     };
     assert_eq!((count("response").await.unwrap(), count("body_chunk").await.unwrap()), (0, 0));
+}
+
+impl Client {
+    async fn protect(&self, text: &str) -> SecretOrText {
+        let (vault, text) = (self.app.vault(), text.to_string());
+        self.app.write(move |db, _| vault.protect(db, &text)).await.unwrap().value
+    }
+    /// Every file of the database, as an attacker would see it.
+    fn files(&self) -> Vec<u8> {
+        let files = std::fs::read_dir(self.folder.path()).unwrap();
+        files.flat_map(|file| std::fs::read(file.unwrap().path()).unwrap_or_default()).collect()
+    }
+}
+
+fn contains(data: &[u8], text: &str) -> bool {
+    data.windows(text.len()).any(|part| part == text.as_bytes())
+}
+
+#[tokio::test]
+async fn credentials_are_sent_but_never_stored() {
+    let (url, seen) = server(|_| answer("200 OK", "", b"")).await;
+    let client = Client::new().await;
+    let secret = client.protect("canary-123").await;
+    let variables = vec![
+        Variable { name: "base".into(), value: SecretOrText::Text(url) },
+        Variable { name: "password".into(), value: secret.clone() },
+    ];
+    let collection = client.collection;
+    let content = Content::Collection(CollectionContent { variables, ..Default::default() });
+    client.app.write(move |db, _| library::save_draft(db, collection, content)).await.unwrap();
+    let variable = || SecretOrText::Text("{{password}}".into());
+    let api_key = |placement| Auth::ApiKey { name: "x-custom".into(), value: secret.clone(), placement };
+    for (auth, expected) in [
+        (Auth::Bearer { token: variable() }, "Authorization: Bearer canary-123"),
+        (
+            Auth::Basic { username: "me".into(), password: variable() },
+            "Authorization: Basic bWU6Y2FuYXJ5LTEyMw==",
+        ),
+        (api_key(ApiKeyPlacement::Header), "X-Custom: canary-123"),
+        (api_key(ApiKeyPlacement::Query), "GET /p/canary-123?x-custom=canary-123 "),
+        (
+            Auth::JwtBearer { algorithm: "HS256".into(), claims: "{}".into(), key: variable() },
+            "Authorization: Bearer eyJ",
+        ),
+        (
+            Auth::OAuth1 {
+                signature_method: "HMAC-SHA1".into(),
+                consumer_key: "ck".into(),
+                consumer_secret: variable(),
+                token: String::new(),
+                token_secret: SecretOrText::Text(String::new()),
+            },
+            "oauth_signature=",
+        ),
+    ] {
+        let response = client.send(RequestContent { auth, ..get("{{base}}/p/{{password}}") }).await;
+        assert_eq!(response.status, Some(200), "{:?}", response.error);
+        let sent = seen.lock().unwrap().last().unwrap().clone();
+        assert!(sent.contains(expected), "{sent}");
+        assert!(!serde_json::to_string(&response).unwrap().contains("canary"));
+    }
+    assert!(!contains(&client.files(), "canary-123"));
+    assert!(!contains(&client.files(), "bWU6Y2FuYXJ5LTEyMw"));
+}
+
+#[tokio::test]
+async fn custom_credentials_stay_with_the_first_server() {
+    let (second, seen) = server(|_| answer("200 OK", "", b"")).await;
+    let (first, _) = server(move |_| answer("302 Found", &format!("Location: {second}/\r\n"), b"")).await;
+    let client = Client::new().await;
+    let value = client.protect("canary-123").await;
+    let auth = Auth::ApiKey { name: "x-custom".into(), value, placement: ApiKeyPlacement::Header };
+    assert_eq!(client.send(RequestContent { auth, ..get(&first) }).await.status, Some(200));
+    assert!(!seen.lock().unwrap()[0].contains("canary"));
+}
+
+fn oauth2(url: &str, grant: OAuth2Grant, client_secret: Option<SecretOrText>) -> RequestContent {
+    let auth = Auth::OAuth2 {
+        grant,
+        token_url: format!("{url}/token"),
+        client_id: "app".into(),
+        client_secret,
+        scopes: vec!["read".into(), "write".into()],
+    };
+    RequestContent { auth, ..get(&format!("{url}/data")) }
+}
+
+#[tokio::test]
+async fn client_credentials_are_fetched_when_needed() {
+    let (url, seen) = server(|request| {
+        if !request.starts_with("POST /token") {
+            return answer("200 OK", "", b"");
+        }
+        // Like servers that only accept the secret in the body.
+        if request.contains("Authorization: Basic") {
+            return answer("401 Unauthorized", "", br#"{"error":"invalid_client"}"#);
+        }
+        answer("200 OK", "", br#"{"access_token":"canary-token","expires_in":"3600"}"#)
+    })
+    .await;
+    let client = Client::new().await;
+    let secret = client.protect("canary-secret").await;
+    let content = oauth2(&url, OAuth2Grant::ClientCredentials, Some(secret));
+    for _ in 0..2 {
+        assert_eq!(client.send(content.clone()).await.status, Some(200));
+    }
+    let seen = seen.lock().unwrap().clone();
+    let lines: Vec<_> = seen.iter().map(|request| request.lines().next().unwrap()).collect();
+    assert_eq!(
+        lines,
+        ["POST /token HTTP/1.1", "POST /token HTTP/1.1", "GET /data HTTP/1.1", "GET /data HTTP/1.1"],
+        "the token is reused"
+    );
+    assert!(seen[1].ends_with(
+        "grant_type=client_credentials&scope=read+write&client_id=app&client_secret=canary-secret"
+    ));
+    assert!(seen[3].contains("Authorization: Bearer canary-token"));
+    assert!(!contains(&client.files(), "canary-"));
+}
+
+#[tokio::test]
+async fn signing_in_with_the_browser_and_renewing() {
+    let (url, seen) = server(|request| {
+        if request.contains("grant_type=authorization_code") {
+            // Already expired, so that the first use renews it.
+            return answer("200 OK", "", br#"{"access_token":"old","refresh_token":"r1","expires_in":1}"#);
+        }
+        if request.contains("refresh_token=r1") {
+            return answer("200 OK", "", br#"{"access_token":"new","expires_in":3600}"#);
+        }
+        answer("200 OK", "", b"")
+    })
+    .await;
+    let client = Client::new().await;
+    let grant = OAuth2Grant::AuthorizationCode {
+        authorization_url: "https://login.test/authorize?tenant=1".into(),
+        redirect_port: None,
+    };
+    let id = client.request(oauth2(&url, grant, None)).await;
+    let error = http::send(&client.app, id, |_| {}).await.unwrap_err();
+    assert_eq!(error.code(), "sign_in_required");
+
+    let page = Arc::new(Mutex::new(String::new()));
+    let shown = Arc::clone(&page);
+    let sign_in = http::sign_in(&client.app, id, move |step| *shown.lock().unwrap() = step.url);
+    let browser = async {
+        while page.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let page = page.lock().unwrap().clone();
+        assert!(page.starts_with("https://login.test/authorize?tenant=1&response_type=code&client_id=app"));
+        assert!(page.contains("code_challenge_method=S256") && page.contains("scope=read+write"));
+        let find = |name: &str| {
+            let (_, rest) = page.split_once(&format!("{name}=")).unwrap();
+            rest.split('&').next().unwrap().to_string()
+        };
+        let callback = find("redirect_uri").replace("%3A", ":").replace("%2F", "/");
+        let address = callback.strip_prefix("http://").unwrap().split('/').next().unwrap().to_string();
+        let mut socket = TcpStream::connect(address).await.unwrap();
+        let request = format!("GET /callback?code=c1&state={} HTTP/1.1\r\n\r\n", find("state"));
+        socket.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        socket.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.contains("Signed in."));
+    };
+    let (done, ()) = tokio::join!(sign_in, browser);
+    done.unwrap();
+
+    assert_eq!(http::send(&client.app, id, |_| {}).await.unwrap().status, Some(200));
+    let seen = seen.lock().unwrap().clone();
+    assert!(seen[0].contains("code=c1") && seen[0].contains("code_verifier="));
+    assert!(seen[1].contains("grant_type=refresh_token"));
+    assert!(seen[2].contains("Authorization: Bearer new"));
+    let vault = client.app.vault();
+    let status = client.app.read(move |db| http::token_status(db, &vault, id)).await.unwrap();
+    assert!(status.available && status.renewable, "the refresh token is kept");
+    let vault = client.app.vault();
+    client.app.write(move |db, _| http::forget_token(db, &vault, id)).await.unwrap();
+    assert!(http::send(&client.app, id, |_| {}).await.is_err());
+}
+
+#[tokio::test]
+async fn signing_in_on_another_device() {
+    let asked = Arc::new(Mutex::new(0));
+    let count = Arc::clone(&asked);
+    let (url, _) = server(move |request| {
+        if request.starts_with("POST /device") {
+            let body = br#"{"device_code":"d","user_code":"ABCD","verification_uri":"https://x.test/go","interval":0}"#;
+            return answer("200 OK", "", body);
+        }
+        *count.lock().unwrap() += 1;
+        match *count.lock().unwrap() {
+            1 => answer("400 Bad Request", "", br#"{"error":"authorization_pending"}"#),
+            2 => answer("200 OK", "", br#"{"access_token":"t"}"#),
+            _ => answer("200 OK", "", b""),
+        }
+    })
+    .await;
+    let client = Client::new().await;
+    let grant = OAuth2Grant::DeviceCode { device_authorization_url: format!("{url}/device") };
+    let id = client.request(oauth2(&url, grant, None)).await;
+    let codes = Mutex::new(Vec::new());
+    http::sign_in(&client.app, id, |step| codes.lock().unwrap().push(step.code)).await.unwrap();
+    assert_eq!(*codes.lock().unwrap(), [Some("ABCD".to_string())]);
+    assert_eq!(http::send(&client.app, id, |_| {}).await.unwrap().status, Some(200));
 }

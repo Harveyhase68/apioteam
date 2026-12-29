@@ -23,9 +23,9 @@ undo: Action, };
 export type ItemState = "conflict" | "new" | "modified" | "waiting";
 
 /**
- * Requests that are open, restored at the next start.
+ * Items that are open, restored at the next start.
  */
-export type OpenTabs = { requests: Array<string>, active: string | null, };
+export type OpenTabs = { items: Array<string>, active: string | null, };
 
 export type Position = { "type": "sorted" } | { "type": "before", id: string, } | { "type": "last" };
 
