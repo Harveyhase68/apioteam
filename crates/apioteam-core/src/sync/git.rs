@@ -301,7 +301,7 @@ impl GitHub {
 #[async_trait]
 impl StorageProvider for GitHub {
     fn guarantees(&self) -> Guarantees {
-        Guarantees { atomic: true, exclusive: true, max_file_size: Some(100_000_000) }
+        Guarantees { atomic: true, exclusive: true, copied: false, max_file_size: Some(100_000_000) }
     }
 
     async fn version(&self) -> Result<Option<Version>> {
@@ -469,7 +469,7 @@ impl GitLab {
 impl StorageProvider for GitLab {
     fn guarantees(&self) -> Guarantees {
         // A commit is one request of at most 300 MB, and base64 needs a third more.
-        Guarantees { atomic: true, exclusive: true, max_file_size: Some(100_000_000) }
+        Guarantees { atomic: true, exclusive: true, copied: false, max_file_size: Some(100_000_000) }
     }
 
     async fn version(&self) -> Result<Option<Version>> {

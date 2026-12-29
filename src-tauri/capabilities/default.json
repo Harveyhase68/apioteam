@@ -66,6 +66,10 @@
     "allow-conflicts",
     "allow-compare-versions",
     "allow-resolve-conflict",
-    "allow-computer-name"
+    "allow-computer-name",
+    "allow-backup",
+    "allow-set-backup",
+    "allow-run-backup",
+    "allow-synced-by"
   ]
 }

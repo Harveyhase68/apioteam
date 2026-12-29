@@ -55,6 +55,72 @@ enum Service {
     Exclusive,
     /// Like Google Drive: two clients can write at the same time.
     BestEffort,
+    /// A folder on every computer, which a program like Dropbox keeps in step.
+    Copied,
+}
+
+/// What such a program does. Every client has its own folder.
+#[derive(Default)]
+struct Copier {
+    server: BTreeMap<RepoPath, (u64, Vec<u8>)>,
+    counter: u64,
+    /// By client: the versions on the server and in the folder that belong together.
+    seen: Vec<BTreeMap<RepoPath, (u64, Version)>>,
+}
+
+impl Copier {
+    /// Returns whether there was something to do.
+    fn step(&mut self, index: usize, folder: &mut Remote, path: &RepoPath) -> bool {
+        let here = folder.files.get(path).cloned();
+        let there = self.server.get(path).cloned();
+        let seen = self.seen[index].get(path).cloned();
+        let here_changed = here.as_ref().map(|(version, _)| version) != seen.as_ref().map(|(_, v)| v);
+        let there_changed = there.as_ref().map(|(number, _)| number) != seen.as_ref().map(|(n, _)| n);
+        if !here_changed && !there_changed {
+            return false;
+        }
+        self.counter += 1;
+        match (here, there) {
+            (None, None) => {
+                self.seen[index].remove(path);
+            }
+            (Some((version, bytes)), Some((number, other))) if bytes == other => {
+                self.seen[index].insert(path.clone(), (number, version));
+            }
+            (Some((version, bytes)), _) if !there_changed => {
+                self.server.insert(path.clone(), (self.counter, bytes));
+                self.seen[index].insert(path.clone(), (self.counter, version));
+            }
+            // Changed here, deleted there: the change stays.
+            (Some((version, bytes)), None) if here_changed => {
+                self.server.insert(path.clone(), (self.counter, bytes));
+                self.seen[index].insert(path.clone(), (self.counter, version));
+            }
+            (None, Some(_)) if !there_changed => {
+                self.server.remove(path);
+                self.seen[index].remove(path);
+            }
+            (Some(_), None) => {
+                folder.files.remove(path);
+                self.seen[index].remove(path);
+            }
+            (here, Some((number, bytes))) => {
+                if let Some((_, ours)) = here.filter(|_| here_changed) {
+                    let (stem, end) = path.as_str().rsplit_once('.').unwrap();
+                    let copy = RepoPath::new(format!("{stem} {}.{end}", self.counter)).unwrap();
+                    put(folder, &copy, ours);
+                }
+                let version = put(folder, path, bytes);
+                self.seen[index].insert(path.clone(), (number, version));
+            }
+        }
+        true
+    }
+
+    fn paths(&self, index: usize, folder: &Remote) -> Vec<RepoPath> {
+        let paths = folder.files.keys().chain(self.server.keys()).chain(self.seen[index].keys());
+        paths.cloned().collect::<BTreeSet<_>>().into_iter().collect()
+    }
 }
 
 struct Remote {
@@ -130,6 +196,10 @@ fn put(remote: &mut Remote, path: &RepoPath, bytes: Vec<u8>) -> Version {
 impl FileStore for Link {
     fn exclusive(&self) -> bool {
         self.service == Service::Exclusive
+    }
+
+    fn copied(&self) -> bool {
+        self.service == Service::Copied
     }
 
     fn now(&self) -> OffsetDateTime {
@@ -208,7 +278,7 @@ const HEAD: &str = "head";
 #[async_trait]
 impl StorageProvider for Atomic {
     fn guarantees(&self) -> Guarantees {
-        Guarantees { atomic: true, exclusive: true, max_file_size: None }
+        Guarantees { atomic: true, exclusive: true, copied: false, max_file_size: None }
     }
 
     async fn version(&self) -> R<Option<Version>> {
@@ -301,6 +371,9 @@ impl Store for Client {
 struct World {
     clients: Vec<Arc<Client>>,
     remote: Arc<Mutex<Remote>>,
+    /// Only for [`Service::Copied`]; otherwise all clients share one.
+    folders: Vec<Arc<Mutex<Remote>>>,
+    copier: Copier,
     random: Random,
     /// Every saved edit leaves its number behind, together with those it was based on.
     edits: u64,
@@ -311,15 +384,21 @@ struct World {
 impl World {
     fn new(seed: u64, template: &Connection) -> Self {
         let mut random = Random(seed);
-        let service = [Service::Atomic, Service::Exclusive, Service::BestEffort][random.below(3)];
-        let remote = Arc::new(Mutex::new(Remote {
-            files: BTreeMap::new(),
-            counter: 0,
-            random: Random(random.next()),
-            faults: random.chance(80),
-        }));
-        let clients = (0..2 + random.below(2))
-            .map(|_| {
+        let service =
+            [Service::Atomic, Service::Exclusive, Service::BestEffort, Service::Copied][random.below(4)];
+        let faults = random.chance(80);
+        let new_remote = |random: &mut Random| {
+            let random = Random(random.next());
+            Arc::new(Mutex::new(Remote { files: BTreeMap::new(), counter: 0, random, faults }))
+        };
+        let remote = new_remote(&mut random);
+        let count = 2 + random.below(2);
+        let folders = match service {
+            Service::Copied => (0..count).map(|_| new_remote(&mut random)).collect(),
+            _ => Vec::new(),
+        };
+        let clients = (0..count)
+            .map(|index| {
                 let mut db = Connection::open_in_memory().unwrap();
                 rusqlite::backup::Backup::new(template, &mut db)
                     .unwrap()
@@ -329,7 +408,7 @@ impl World {
                 db.set_prepared_statement_cache_capacity(256);
                 let skew = if random.chance(30) { random.below(1200) as i64 - 600 } else { 0 };
                 let link = Link {
-                    remote: Arc::clone(&remote),
+                    remote: Arc::clone(folders.get(index).unwrap_or(&remote)),
                     service,
                     skew: time::Duration::seconds(skew),
                     started: Instant::now(),
@@ -348,7 +427,8 @@ impl World {
                 Arc::new(Client { id: Uuid::new_v4(), db: Mutex::new(db), repository, provider })
             })
             .collect();
-        let mut world = Self { clients, remote, random, edits: 0, log: Vec::new(), seed };
+        let copier = Copier { seen: vec![BTreeMap::new(); count], ..Default::default() };
+        let mut world = Self { clients, remote, folders, copier, random, edits: 0, log: Vec::new(), seed };
         world.note(|| format!("{service:?}"));
         world
     }
@@ -508,6 +588,35 @@ impl World {
         resolved
     }
 
+    /// Copies a few files between the computers, in any order.
+    fn copy_some(&mut self) {
+        for _ in 0..if self.folders.is_empty() { 0 } else { self.random.below(6) } {
+            let index = self.random.below(self.folders.len());
+            let mut folder = self.folders[index].lock().unwrap();
+            let paths = self.copier.paths(index, &folder);
+            if let Some(path) = self.random.pick(&paths) {
+                self.copier.step(index, &mut folder, &path);
+            }
+        }
+    }
+
+    fn copy_all(&mut self) {
+        let mut again = !self.folders.is_empty();
+        while again {
+            again = false;
+            for (index, folder) in self.folders.iter().enumerate() {
+                let mut folder = folder.lock().unwrap();
+                for path in self.copier.paths(index, &folder) {
+                    again |= self.copier.step(index, &mut folder, &path);
+                }
+            }
+        }
+        if let Some(folder) = self.folders.first() {
+            // For the checks at the end.
+            self.remote.lock().unwrap().files = folder.lock().unwrap().files.clone();
+        }
+    }
+
     /// Clients synchronize at the same time, while users go on working.
     async fn busy_phase(&mut self) {
         for _ in 0..2 + self.random.below(4) {
@@ -536,6 +645,7 @@ impl World {
                     if self.random.chance(3) {
                         self.edit();
                     }
+                    self.copy_some();
                     let at = self.random.below(running.len());
                     match running[at].1.as_mut().poll(context) {
                         Poll::Ready(result) => {
@@ -556,6 +666,9 @@ impl World {
                 Poll::Ready(())
             })
             .await;
+            if self.random.chance(50) {
+                self.copy_all();
+            }
             if self.random.chance(40) {
                 let index = self.random.below(self.clients.len());
                 self.settle_conflicts(index);
@@ -565,7 +678,10 @@ impl World {
 
     /// Without trouble, everything has to come to rest.
     async fn calm_phase(&mut self) {
-        self.remote.lock().unwrap().faults = false;
+        for remote in self.folders.iter().chain([&self.remote]) {
+            remote.lock().unwrap().faults = false;
+        }
+        self.copy_all();
         for round in 0..40 {
             let mut quiet = true;
             for index in 0..self.clients.len() {
@@ -584,6 +700,7 @@ impl World {
                     Err(error) => panic!("{error}"),
                 }
                 quiet &= self.settle_conflicts(index) == 0;
+                self.copy_all();
             }
             if quiet {
                 return;
@@ -653,6 +770,7 @@ impl World {
         for path in remote.files.keys() {
             let name = path.as_str().rsplit('/').next().unwrap().trim_end_matches(".json");
             let is_dead = Uuid::parse_str(name).is_ok_and(|id| dead.contains(&id));
+            assert!(!path.as_str().contains(' '), "{path} was left behind");
             assert!(!is_dead || path.as_str().starts_with("tombstones/"), "{path} was left behind");
         }
     }
@@ -684,11 +802,13 @@ async fn simulate(seed: u64, template: &Connection) {
     world.calm_phase().await;
     world.check();
     // 4. Synchronizing again changes nothing.
+    world.copy_all();
     let before = world.remote.lock().unwrap().files.clone();
     for client in &world.clients {
         let report = run(&**client, &*client.provider, client.repository, true).await.unwrap();
         assert_eq!((report.received, report.sent, report.deleted, report.conflicts), (0, 0, 0, 0));
     }
+    world.copy_all();
     let after = world.remote.lock().unwrap().files.clone();
     assert!(without_locks(before) == without_locks(after), "a repeated run changed files");
 }

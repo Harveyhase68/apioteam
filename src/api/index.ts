@@ -3,6 +3,7 @@ import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { DatabaseInfo, ErrorInfo, MovedDatabase, Preferences, Storage } from "./generated/app";
+import type { Backup, BackupSettings } from "./generated/backup";
 import type { Content, FileRef, RequestContent } from "./generated/domain";
 import type {
   BodyView,
@@ -39,6 +40,7 @@ import type {
   SyncReport,
 } from "./generated/sync";
 
+export type * from "./generated/backup";
 export type * from "./generated/sync";
 export type { DatabaseInfo, ErrorInfo, MovedDatabase, Preferences, Storage, Theme } from "./generated/app";
 
@@ -178,6 +180,14 @@ export const chooseZipToSave = (defaultPath: string) =>
   save({ title: "Export", defaultPath, filters: [{ name: "ZIP file", extensions: ["zip"] }] });
 
 export const repositories = () => invoke<Repository[]>("repositories");
+export const backup = () => invoke<Backup | null>("backup");
+/** `null` turns backups off. */
+export const setBackup = (settings: BackupSettings | null) => invoke<void>("set_backup", { settings });
+/** Unless `requested`, only if one is due. Returns the path of a new backup. */
+export const runBackup = (requested: boolean) => invoke<string | null>("run_backup", { requested });
+/** The program that copies this folder to other computers. */
+export const syncedBy = (path: string) => invoke<string | null>("synced_by", { path });
+
 export const computerName = () => invoke<string>("computer_name");
 export const connectRepository = (repository: ConnectRepository) =>
   invoke<Connected>("connect_repository", { new: repository });

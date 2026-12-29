@@ -39,6 +39,9 @@ pub struct Remote {
     pub dead: BTreeMap<Uuid, Option<Tombstone>>,
     /// Files of deleted objects that are still there.
     pub leftovers: Vec<RepoPath>,
+    /// Other versions of an object, which a program that copies files between
+    /// computers puts next to it, like `<UUID> 2.json`.
+    pub copies: Vec<(Uuid, RemoteItem)>,
     /// Files that cannot be understood. They are left alone.
     pub unreadable: BTreeSet<Uuid>,
     /// Content hash of each file that was read.
@@ -50,14 +53,67 @@ pub struct Remote {
 enum Place {
     Object(Uuid, ObjectKind, Uuid),
     Tombstone(Uuid),
+    Copy(Uuid, ObjectKind, Uuid),
+    /// Another version of a file that contains nothing of its own.
+    Redundant,
     Other,
+}
+
+/// Whether a name is like `original 2`, `original-COMPUTER` or `original (conflicted copy)`.
+fn is_copy_of(name: &str, original: &str) -> bool {
+    let rest = name.strip_suffix(".json").and_then(|name| name.strip_prefix(original));
+    rest.is_some_and(|rest| rest.starts_with([' ', '-', '_', '(']))
+}
+
+fn copied_name(name: &str) -> Option<Uuid> {
+    let id = name.get(..36)?;
+    Uuid::parse_str(id).ok().filter(|_| is_copy_of(name, id))
+}
+
+pub fn is_manifest_copy(name: &str) -> bool {
+    is_copy_of(name, "repository")
+}
+
+/// UUIDs say when they were created.
+pub fn at_the_same_time(a: Uuid, b: Uuid) -> bool {
+    let seconds = |id: Uuid| id.get_timestamp().map(|time| time.to_unix().0);
+    let (Some(first), Some(second)) = (seconds(a), seconds(b)) else { return false };
+    a != b && first.abs_diff(second) < 3600
+}
+
+/// Copies of files that only describe others can go. Anything else stays.
+async fn is_redundant(provider: &dyn StorageProvider, entry: &RemoteEntry, id: Option<Uuid>) -> Result<bool> {
+    let bytes = match fetch(provider, entry).await {
+        Err(Error::Sync(error)) => return Err(Error::Sync(error)),
+        Err(_) => return Ok(false),
+        Ok(bytes) => bytes,
+    };
+    let path = entry.path.as_str();
+    Ok(if path.starts_with("tombstones/") {
+        decode::<Tombstone>(path, "tombstone", &bytes).is_ok()
+    } else if path.starts_with("projects/") {
+        decode::<ProjectIndex>(path, "index", &bytes).is_ok()
+    } else {
+        decode::<Manifest>(path, "repository", &bytes).is_ok_and(|copy| {
+            id.is_some_and(|id| id == copy.repository_id || at_the_same_time(id, copy.repository_id))
+        })
+    })
 }
 
 fn place(path: &RepoPath) -> Place {
     let id = |text: &str| Uuid::parse_str(text.strip_suffix(".json")?).ok();
     let parts: Vec<&str> = path.as_str().split('/').collect();
     let found = match parts[..] {
-        ["tombstones", name] => id(name).map(Place::Tombstone),
+        ["tombstones", name] => {
+            id(name).map(Place::Tombstone).or_else(|| copied_name(name).map(|_| Place::Redundant))
+        }
+        [name] if is_manifest_copy(name) => Some(Place::Redundant),
+        ["projects", project, name] if Uuid::parse_str(project).is_ok() && is_copy_of(name, "index") => {
+            Some(Place::Redundant)
+        }
+        ["projects", project, name] if is_copy_of(name, "project") => {
+            Uuid::parse_str(project).ok().map(|project| Place::Copy(project, ObjectKind::Project, project))
+        }
         ["projects", project, "project.json"] => {
             Uuid::parse_str(project).ok().map(|project| Place::Object(project, ObjectKind::Project, project))
         }
@@ -69,7 +125,10 @@ fn place(path: &RepoPath) -> Place {
                 _ => None,
             };
             let project = Uuid::parse_str(project).ok();
-            project.zip(kind).zip(id(name)).map(|((project, kind), id)| Place::Object(project, kind, id))
+            project.zip(kind).and_then(|(project, kind)| {
+                let copy = || copied_name(name).map(|id| Place::Copy(project, kind, id));
+                id(name).map(|id| Place::Object(project, kind, id)).or_else(copy)
+            })
         }
         _ => None,
     };
@@ -135,6 +194,7 @@ pub async fn read(provider: &dyn StorageProvider, listing: Listing, state: &Stat
         live: BTreeMap::new(),
         responses: BTreeMap::new(),
         dead: BTreeMap::new(),
+        copies: Vec::new(),
         leftovers: Vec::new(),
         unreadable: BTreeSet::new(),
         hashes: HashMap::new(),
@@ -145,6 +205,7 @@ pub async fn read(provider: &dyn StorageProvider, listing: Listing, state: &Stat
 
     let mut objects = Vec::new();
     let mut tombstones = Vec::new();
+    let mut copies = Vec::new();
     for entry in &listing.entries {
         match place(&entry.path) {
             Place::Tombstone(id) if state.dead.contains_key(&id) => {
@@ -153,6 +214,15 @@ pub async fn read(provider: &dyn StorageProvider, listing: Listing, state: &Stat
             Place::Tombstone(id) => tombstones.push((id, entry.clone())),
             Place::Object(project, kind, id) if !state.skipped.contains(&project) => {
                 objects.push((kind, id, entry.clone()));
+            }
+            Place::Copy(project, kind, id) if !state.skipped.contains(&project) => {
+                copies.push((kind, id, entry));
+            }
+            Place::Redundant => {
+                let id = remote.manifest.as_ref().map(|manifest| manifest.repository_id);
+                if is_redundant(provider, entry, id).await? {
+                    remote.leftovers.push(entry.path.clone());
+                }
             }
             _ => {}
         }
@@ -177,6 +247,16 @@ pub async fn read(provider: &dyn StorageProvider, listing: Listing, state: &Stat
             _ => {
                 remote.unreadable.insert(id);
             }
+        }
+    }
+
+    for (kind, id, entry) in copies {
+        let item = match fetch(provider, entry).await {
+            Err(Error::Sync(error)) => return Err(Error::Sync(error)),
+            bytes => bytes.and_then(|bytes| parse(&entry.path, kind, id, &bytes)),
+        };
+        if let Some(item) = usable(item, &mut remote.notes)? {
+            remote.copies.push((id, item));
         }
     }
 
@@ -295,6 +375,11 @@ mod tests {
         {
             assert_eq!(at(other.into()), Place::Other);
         }
+        for name in [" 2", " (1)", "-LAPTOP", " (Alex's conflicted copy 2026-12-29)"] {
+            let path = format!("projects/{p}/requests/{r}{name}.json");
+            assert_eq!(at(path), Place::Copy(p, ObjectKind::Request, r));
+        }
+        assert_eq!(at(format!("projects/{p}/requests/{r}2.json")), Place::Other);
         assert_eq!(at(format!("projects/{p}/index.json")), Place::Other);
         assert_eq!(project_of_path(&RepoPath::new(format!("projects/{p}/index.json")).unwrap()), Some(p));
     }

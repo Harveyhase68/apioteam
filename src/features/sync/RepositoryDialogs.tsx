@@ -31,6 +31,11 @@ function TextField({ label, hint, ...props }: ComponentProps<"input"> & { label:
 export function ConnectDialog({ onClose }: { onClose: () => void }) {
   const [type, setType] = useState<PlaceType>("github");
   const [path, setPath] = useState("");
+  const [program, setProgram] = useState<string | null>(null);
+  useEffect(() => void api.syncedBy(path).then(setProgram, reportError), [path]);
+  /** The user may know better. */
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const isCopied = copied ?? program !== null;
   const [repository, setRepository] = useState("");
   const [address, setAddress] = useState("https://gitlab.com");
   const [branch, setBranch] = useState("main");
@@ -44,7 +49,7 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
     target.trim() !== "" && (type === "folder" || (branch.trim() !== "" && token.trim() !== ""));
   const place: Place =
     type === "folder"
-      ? { type, path }
+      ? { type, path, copied: isCopied }
       : type === "github"
         ? { type, repository, branch }
         : { type, address, project: repository, branch };
@@ -114,10 +119,23 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
             </div>
             <Button onClick={() => void chooseFolder()}>Choose…</Button>
           </div>
-          <p className="mt-2 text-muted">
-            Use an empty folder, or one that others already synchronize with. In folders that OneDrive,
-            Dropbox or iCloud copy to other computers, two people should not synchronize at the same moment.
-          </p>
+          <p className="mt-2 text-muted">Use an empty folder, or one that others already synchronize with.</p>
+          <label className="mt-3 flex items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-1 accent-accent"
+              checked={isCopied}
+              onChange={(event) => setCopied(event.target.checked)}
+            />
+            <span>
+              {program ?? "A program like OneDrive, Dropbox, Google Drive or iCloud"} copies this folder to
+              other computers
+              <span className="block text-muted">
+                Changes then arrive later. If two people change the same item in the meantime, one version can
+                end up in the trash. GitHub, GitLab or a network drive suit teams better.
+              </span>
+            </span>
+          </label>
         </>
       ) : (
         <>

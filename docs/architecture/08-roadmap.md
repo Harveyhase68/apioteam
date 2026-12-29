@@ -76,10 +76,10 @@ through GitHub, including interruption during upload.
 
 *Needs D6, and registered OAuth apps.*
 
-1. OneDrive, Dropbox
-2. Google Drive, after the two-account spike
-3. iCloud folder
-4. Backup destinations
+1. Folders that OneDrive, Dropbox, Google Drive or iCloud copy – done, see [06](06-storage-providers.md)
+2. Backups into a folder – done
+3. OneDrive and Dropbox through their APIs, once apps are registered
+4. Google Drive through its API, after the two-account spike
 
 **Exit:** each provider passes the contract suite against a real account, and its guarantees match the table in [06](06-storage-providers.md).
 

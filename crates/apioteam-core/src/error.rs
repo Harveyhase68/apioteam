@@ -32,6 +32,8 @@ pub enum Error {
     NotFound,
     #[error("Enter a name.")]
     NameMissing,
+    #[error("The folder {0} does not exist or is not connected.")]
+    FolderMissing(PathBuf),
     #[error("The item cannot be placed there.")]
     InvalidPlace,
     #[error("“{0}” is in the trash as well. Restore it first.")]
@@ -79,6 +81,7 @@ impl Error {
             Self::Panicked => "internal",
             Self::NotFound => "not_found",
             Self::NameMissing => "name_missing",
+            Self::FolderMissing(_) => "folder_missing",
             Self::InvalidPlace => "invalid_place",
             Self::ParentDeleted(_) => "parent_deleted",
             Self::DraftOutdated => "draft_outdated",

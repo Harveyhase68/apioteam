@@ -16,6 +16,12 @@ use uuid::Uuid;
 pub const MANIFEST: &str = "repository.json";
 const LOCK: &str = "locks/repository.lock";
 
+/// Where files are copied later, a shared lock would arrive too late and only
+/// cause conflicts of its own.
+fn lock_path(copied: bool, client_id: Uuid) -> Result<RepoPath> {
+    if copied { path(&format!("locks/{client_id}.lock")) } else { path(LOCK) }
+}
+
 const LOCK_LIFE: Duration = Duration::from_secs(5 * 60);
 const RENEW_AFTER: Duration = Duration::from_secs(60);
 /// An expired lock must stay unchanged for this long before it is taken over.
@@ -33,6 +39,10 @@ pub trait FileStore: Send + Sync {
     /// Whether [`Condition::Missing`] and [`Condition::Is`] hold for the lock
     /// even if two clients write at the same moment.
     fn exclusive(&self) -> bool;
+    /// See [`Guarantees::copied`].
+    fn copied(&self) -> bool {
+        false
+    }
     fn max_file_size(&self) -> Option<u64> {
         None
     }
@@ -89,6 +99,9 @@ impl<S: FileStore> FileProvider<S> {
 
     /// Whether another client may be writing.
     async fn is_locked(&self) -> Result<bool> {
+        if self.0.copied() {
+            return Ok(false);
+        }
         let path = path(LOCK)?;
         let Some((version, bytes)) = self.small(&path).await? else { return Ok(false) };
         if let Ok(lock) = decode::<Lock>(LOCK, "lock", &bytes) {
@@ -100,7 +113,7 @@ impl<S: FileStore> FileProvider<S> {
     }
 
     async fn acquire(&self, client_id: Uuid) -> Result<Held> {
-        let path = path(LOCK)?;
+        let path = lock_path(self.0.copied(), client_id)?;
         let mut condition = Condition::Missing;
         if let Some((version, bytes)) = self.small(&path).await? {
             let expired =
@@ -131,7 +144,8 @@ impl<S: FileStore> FileProvider<S> {
 
     async fn write_lock(&self, lock: &Lock, condition: Condition) -> Result<Option<Version>> {
         let bytes = encode("lock", lock).map_err(|error| ProviderError::Unexpected(error.to_string()))?;
-        self.0.write(&path(LOCK)?, &Contents::Bytes(Arc::new(bytes)), condition).await
+        let path = lock_path(self.0.copied(), lock.client_id)?;
+        self.0.write(&path, &Contents::Bytes(Arc::new(bytes)), condition).await
     }
 
     async fn renew(&self, held: &mut Held) -> Result<()> {
@@ -164,7 +178,7 @@ impl<S: FileStore> FileProvider<S> {
     }
 
     async fn release(&self, held: &Held) -> Result<()> {
-        let path = path(LOCK)?;
+        let path = lock_path(self.0.copied(), held.lock.client_id)?;
         if let Some((_, bytes)) = self.small(&path).await?
             && decode::<Lock>(LOCK, "lock", &bytes).is_ok_and(|lock| lock.id == held.lock.id)
         {
@@ -178,7 +192,16 @@ impl<S: FileStore> FileProvider<S> {
         entries.retain(|entry| !entry.path.as_str().starts_with("locks/"));
         entries.sort();
         let manifest = entries.iter().find(|entry| entry.path.as_str() == MANIFEST);
-        Ok(Listing { version: manifest.map(|entry| entry.version.clone()), entries })
+        let mut version = manifest.map(|entry| entry.version.clone());
+        if self.0.copied() && version.is_some() {
+            // The manifest can arrive before the files it describes.
+            let mut hasher = blake3::Hasher::new();
+            for entry in &entries {
+                hasher.update(format!("{}\n{}\n", entry.path, entry.version.0).as_bytes());
+            }
+            version = Some(Version(hasher.finalize().to_hex().to_string()));
+        }
+        Ok(Listing { version, entries })
     }
 
     async fn publish(&self, changes: &ChangeSet, held: &mut Held) -> Result<CommitOutcome> {
@@ -214,10 +237,18 @@ impl<S: FileStore> FileProvider<S> {
 #[async_trait]
 impl<S: FileStore> StorageProvider for FileProvider<S> {
     fn guarantees(&self) -> Guarantees {
-        Guarantees { atomic: false, exclusive: self.0.exclusive(), max_file_size: self.0.max_file_size() }
+        Guarantees {
+            atomic: false,
+            exclusive: self.0.exclusive(),
+            copied: self.0.copied(),
+            max_file_size: self.0.max_file_size(),
+        }
     }
 
     async fn version(&self) -> Result<Option<Version>> {
+        if self.0.copied() {
+            return Ok(self.listing().await?.version);
+        }
         Ok(self.small(&path(MANIFEST)?).await?.map(|(version, _)| version))
     }
 

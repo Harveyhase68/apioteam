@@ -11,6 +11,8 @@ pub struct Guarantees {
     pub atomic: bool,
     /// Never two clients write at the same time.
     pub exclusive: bool,
+    /// Another program copies the files between computers, one by one and in any order.
+    pub copied: bool,
     pub max_file_size: Option<u64>,
 }
 
@@ -61,9 +63,17 @@ connecting to a public one.
 lists all lock files, and continues only if its own is the oldest. This narrows the race but cannot exclude it. The scope is
 `drive.file`; see the team limitation in [01](01-analysis-and-decisions.md).
 
-**Folders synced by another program** (iCloud, or OneDrive and Dropbox used as folders). A lock file may reach the other computer minutes
-later, so it only protects against programs on the same machine. The provider also recognises files that are still being
-downloaded and conflict copies such as `name 2.json`, and imports the latter as conflicts.
+**Folders synced by another program** (iCloud, or OneDrive, Dropbox and Google Drive used as folders). This works without any sign-in and is
+the way these services are supported today. Files arrive one by one and in any order, so:
+
+- Every client has a lock file of its own; a shared one would arrive too late and only cause conflicts of its own.
+- The version of the remote covers all files, not only the manifest, because the manifest can arrive before the files it describes.
+- Conflict copies such as `<UUID> 2.json`, `<UUID>-COMPUTER.json` or `<UUID> (conflicted copy).json` are recognised. Their version goes to
+  the trash, unless it is known anyway, and the file is removed. Copies of index files, tombstones and the manifest are removed.
+- If the program kept an older manifest, the client compares everything again instead of asking the user.
+- Files that iCloud has not downloaded yet stop the sync. OneDrive and others download them when they are read.
+
+The simulator covers this with a folder per client and a program that copies single files at random times.
 
 **What best effort means for the user.** If two people sync within the same few seconds, one upload can replace the other
 on the remote. The client whose upload was replaced still has its version and detects the loss on its next sync, see "Lost
@@ -72,8 +82,9 @@ OneDrive or a NAS for teams.
 
 ## 6.4 Backup
 
-A backup destination uses the same providers, one way only. Each backup is a ZIP export named by timestamp, with a configurable
-number kept. Backups never read from or merge with a sync repository. Restoring uses the normal import with its preview.
+The destination is a folder, which can be on a network drive or in the folder of a cloud service. Once a day, if something changed, a ZIP
+export with drafts and kept responses is written there, named by computer and time, with a configurable number kept. Only files that this
+computer wrote are ever deleted. Backups never read from or merge with a sync repository. Restoring uses the normal import with its preview.
 
 ## 6.5 Credentials
 

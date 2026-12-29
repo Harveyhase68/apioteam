@@ -174,3 +174,30 @@ test("a failed synchronization is explained", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain("older than before");
   expect(screen.getByRole("button", { name: "Compare with it again" })).toBeTruthy();
 });
+
+test("a folder that another program copies is recognized", async () => {
+  let connected: unknown;
+  await start({
+    computer_name: () => "LAPTOP",
+    synced_by: (args: Record<string, unknown>) =>
+      String(args["path"]).includes("OneDrive") ? "OneDrive" : null,
+    connect_repository: (args: Record<string, unknown>) => {
+      connected = args["new"];
+      return { id: "team", public: false };
+    },
+    synchronize: () => report,
+  });
+  await click("On this computer");
+  await click("Connect a repository…");
+  const dialog = within(screen.getByRole("dialog"));
+  await userEvent.click(dialog.getByRole("radio", { name: "Folder or network drive" }));
+  await type(dialog.getByLabelText("Folder"), "C:/OneDrive/apis");
+  await dialog.findByText(/^OneDrive copies/);
+  await userEvent.click(dialog.getByRole("button", { name: "Connect" }));
+  await waitFor(() =>
+    expect(connected).toMatchObject({
+      name: "apis",
+      place: { type: "folder", path: "C:/OneDrive/apis", copied: true },
+    }),
+  );
+});

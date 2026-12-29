@@ -2,6 +2,7 @@
 
 use apioteam_core::ErrorInfo;
 use apioteam_core::app::{App, DatabaseInfo, MovedDatabase};
+use apioteam_core::backup::{self, Backup, BackupSettings};
 use apioteam_core::domain::{Content, FileRef, RequestContent};
 use apioteam_core::files::{self, FileInfo};
 use apioteam_core::http::{self, BodyView, DefaultHeader, Progress, Scope, SignInStep, TokenStatus};
@@ -402,4 +403,25 @@ pub async fn compare_versions(app: State<'_, AppState>, id: Uuid) -> Result<Comp
 #[tauri::command]
 pub async fn resolve_conflict(app: State<'_, AppState>, id: Uuid, resolution: Resolution) -> Result<()> {
     Ok(app.write(move |connection, client| sync::resolve(connection, client, id, &resolution)).await?)
+}
+
+#[tauri::command]
+pub async fn backup(app: State<'_, AppState>) -> Result<Option<Backup>> {
+    Ok(app.read(backup::backup).await?)
+}
+
+#[tauri::command]
+pub async fn set_backup(app: State<'_, AppState>, settings: Option<BackupSettings>) -> Result<()> {
+    Ok(app.write(move |connection, _| backup::set_backup(connection, settings)).await?)
+}
+
+#[tauri::command]
+pub async fn run_backup(app: State<'_, AppState>, requested: bool) -> Result<Option<PathBuf>> {
+    Ok(backup::run_backup(&app, requested).await?)
+}
+
+/// The program that copies this folder to other computers, if it is a known one.
+#[tauri::command]
+pub fn synced_by(path: PathBuf) -> Option<&'static str> {
+    apioteam_core::db::location::synced_by(&path)
 }

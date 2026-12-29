@@ -1,7 +1,7 @@
 //! Compares base, local and remote, applies remote changes and records conflicts.
 //! Everything here runs in one transaction.
 
-use super::provider::Guarantees;
+use super::provider::{Guarantees, RepoPath};
 use super::remote::Remote;
 use super::state::{
     self, Base, PushedItem, State, add_tombstone, parse_id, parse_kind, remove_base, set_base,
@@ -105,6 +105,8 @@ pub struct Merged {
     pub notes: Vec<String>,
     pub push: Vec<PushedItem>,
     pub push_deleted: Vec<Tombstone>,
+    /// Files whose content is somewhere else as well.
+    pub obsolete: Vec<RepoPath>,
     /// Every tombstone the remote has after the push, for the index files.
     pub tombstones: Vec<Tombstone>,
 }
@@ -166,13 +168,14 @@ pub fn merge(connection: &Connection, situation: &Situation<'_>) -> Result<Merge
     merged.conflicts = steps.values().filter(|step| matches!(step, Step::Conflict(_))).count();
     prepare_push(connection, &locals, remote, &steps, &mut merged)?;
     merge_responses(connection, situation, &state, &mut merged)?;
+    keep_copies(connection, situation, &state, &locals, &mut merged)?;
 
     let gone: Vec<Uuid> =
         remote.dead.keys().copied().chain(merged.push_deleted.iter().map(|dead| dead.id)).collect();
     for id in gone {
         merged.tombstones.extend(state::tombstone(connection, id)?);
     }
-    remember(connection, situation, &state)?;
+    remember(connection, situation, &state, &merged)?;
     Ok(merged)
 }
 
@@ -212,6 +215,43 @@ fn restore_lost_bases(connection: &Connection, situation: &Situation<'_>, state:
         if state.bases.get(&id).is_some_and(|base| base.pushed.is_some()) {
             state.bases.remove(&id);
         }
+    }
+    Ok(())
+}
+
+/// A program that copies files between computers keeps both versions if they
+/// were written at the same time. The one it put aside goes to the trash.
+fn keep_copies(
+    connection: &Connection,
+    situation: &Situation<'_>,
+    state: &State,
+    locals: &BTreeMap<Uuid, Local>,
+    merged: &mut Merged,
+) -> Result<()> {
+    let Situation { client, remote, .. } = *situation;
+    let mut kept = 0;
+    for (id, copy) in &remote.copies {
+        let path = &copy.paths[0];
+        let known = [
+            locals.get(id).and_then(|local| local.hash.as_ref()),
+            state.bases.get(id).map(|base| &base.hash),
+            remote_hash(remote, *id),
+            state.files.get(path.as_str()).and_then(|(_, hash)| hash.as_ref()),
+        ];
+        let is_response = copy.kind == ObjectKind::Response;
+        if !known.contains(&Some(&copy.hash)) && !is_response && !remote.dead.contains_key(id) {
+            if !matches!(library::node(connection, *id), Ok(node) if node.kind == copy.kind) {
+                // The object itself is not here yet.
+                continue;
+            }
+            library::keep_version_in_trash(connection, client, &Object::from_json(copy.kind, &copy.json)?)?;
+            kept += 1;
+        }
+        merged.obsolete.push(path.clone());
+    }
+    if kept > 0 {
+        let text = if kept == 1 { "A replaced version is" } else { "Replaced versions are" };
+        merged.notes.push(format!("Two computers wrote at the same time. {text} in the trash."));
     }
     Ok(())
 }
@@ -810,7 +850,12 @@ fn merge_responses(
     Ok(())
 }
 
-fn remember(connection: &Connection, situation: &Situation<'_>, state: &State) -> Result<()> {
+fn remember(
+    connection: &Connection,
+    situation: &Situation<'_>,
+    state: &State,
+    merged: &Merged,
+) -> Result<()> {
     let Situation { repository, remote, .. } = *situation;
     if let Some(manifest) = &remote.manifest {
         connection.execute(
@@ -827,9 +872,12 @@ fn remember(connection: &Connection, situation: &Situation<'_>, state: &State) -
         )?;
     }
     connection.execute("DELETE FROM remote_file WHERE repository_id = ?1", [repository.to_string()])?;
+    let done = remote.copies.iter().filter(|(_, copy)| merged.obsolete.contains(&copy.paths[0]));
+    let copies: HashMap<&RepoPath, &String> = done.map(|(_, copy)| (&copy.paths[0], &copy.hash)).collect();
     let files = remote.listing.entries.iter().map(|entry| {
         let path = entry.path.as_str();
-        let hash = remote.hashes.get(&entry.path).map(String::as_str);
+        let hash = remote.hashes.get(&entry.path).or_else(|| copies.get(&entry.path).copied());
+        let hash = hash.map(String::as_str);
         (path, entry.version.0.as_str(), hash, state.unused.get(path).copied())
     });
     state::set_files(connection, repository, files)

@@ -77,6 +77,10 @@ fn main() {
             commands::compare_versions,
             commands::resolve_conflict,
             commands::computer_name,
+            commands::backup,
+            commands::set_backup,
+            commands::run_backup,
+            commands::synced_by,
         ])
         .register_asynchronous_uri_scheme_protocol("content", content::serve)
         .setup(|app| {

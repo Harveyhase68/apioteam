@@ -86,7 +86,7 @@ pub fn prepare(
         };
         after.insert(*id, item);
     }
-    let mut delete = remote.leftovers.clone();
+    let mut delete = [&remote.leftovers[..], &merged.obsolete].concat();
     for dead in &merged.push_deleted {
         delete.extend(after.remove(&dead.id).into_iter().flat_map(|item| item.paths));
     }

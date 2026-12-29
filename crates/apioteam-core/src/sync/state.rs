@@ -189,6 +189,20 @@ pub fn remove_base(connection: &Connection, repository: Uuid, id: Uuid) -> Resul
     Ok(())
 }
 
+/// Starts again with what the remote has. Whatever is different becomes a conflict.
+pub fn forget(connection: &Connection, repository: Uuid) -> Result<()> {
+    let id = repository.to_string();
+    for table in ["sync_base", "remote_file"] {
+        connection.execute(&format!("DELETE FROM {table} WHERE repository_id = ?1"), [&id])?;
+    }
+    connection.execute(
+        "UPDATE repository SET remote_id = NULL, last_global_revision = 0, last_commit_id = NULL,
+                               last_version = NULL, pending = NULL WHERE id = ?1",
+        [&id],
+    )?;
+    Ok(())
+}
+
 /// The files that were seen. Contents that could not be used have no hash.
 pub fn set_files<'a>(
     connection: &Connection,

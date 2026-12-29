@@ -144,7 +144,17 @@ async fn attempt_run(
 
     let listing = provider.list().await?;
     let remote = remote::read(provider, listing, &state).await?;
-    check_identity(&state, &remote, provider.guarantees())?;
+    let guarantees = provider.guarantees();
+    if guarantees.copied
+        && let Some(manifest) = &remote.manifest
+        && Some(manifest.repository_id) == state.remote_id
+        && manifest.global_revision < state.global_revision
+    {
+        // Two computers published at the same time, and the program kept the other manifest.
+        store.write(move |db| state::forget(db, repository)).await?;
+        return Ok(false);
+    }
+    check_identity(&state, &remote, guarantees)?;
     if let Some(pending) = state.pending.take() {
         let manifest = remote.manifest.as_ref();
         let arrived = manifest.is_some_and(|manifest| {
@@ -171,7 +181,6 @@ async fn attempt_run(
             return Err(changed("Most of the files in the repository are missing."));
         }
     }
-    let guarantees = provider.guarantees();
     let published = if !guarantees.atomic && merge::unsettled(&state, &remote) {
         Some(remote.published(provider).await?)
     } else {
@@ -193,8 +202,10 @@ async fn attempt_run(
 
     fetch_assets(store, provider, repository, &remote, report).await?;
     // Files of deleted items can be left over when two clients write at the same time.
-    let nothing_to_push =
-        merged.push.is_empty() && merged.push_deleted.is_empty() && remote.leftovers.is_empty();
+    let nothing_to_push = merged.push.is_empty()
+        && merged.push_deleted.is_empty()
+        && remote.leftovers.is_empty()
+        && merged.obsolete.is_empty();
     if !(nothing_to_push && remote.manifest.is_some())
         && !publish(store, provider, repository, client, &remote, &merged, report).await?
     {
@@ -211,7 +222,11 @@ fn check_identity(state: &State, remote: &Remote, guarantees: Guarantees) -> Res
         None => Err(changed("The repository is no longer there.")),
         // Without exclusive writes, two clients can create it at the same time. One of them wins,
         // and what the other one wrote is still there.
-        Some(manifest) if !guarantees.exclusive && at_the_same_time(manifest.repository_id, known) => Ok(()),
+        Some(manifest)
+            if !guarantees.exclusive && remote::at_the_same_time(manifest.repository_id, known) =>
+        {
+            Ok(())
+        }
         Some(manifest) if manifest.repository_id != known => {
             Err(changed("There is a different repository now."))
         }
@@ -220,13 +235,6 @@ fn check_identity(state: &State, remote: &Remote, guarantees: Guarantees) -> Res
         }
         Some(_) => Ok(()),
     }
-}
-
-/// UUIDs say when they were created.
-fn at_the_same_time(a: Uuid, b: Uuid) -> bool {
-    let seconds = |id: Uuid| id.get_timestamp().map(|time| time.to_unix().0);
-    let (Some(first), Some(second)) = (seconds(a), seconds(b)) else { return false };
-    a != b && first.abs_diff(second) < 3600
 }
 
 /// Returns `false` if another client was faster.

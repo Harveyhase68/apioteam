@@ -38,6 +38,8 @@ function describe(report: SyncReport) {
 }
 
 export const useSync = create<SyncState>()((set, get) => {
+  /** What was already said, so that it is not repeated every few minutes. */
+  const shown: Record<string, string> = {};
   const run = async (id: string, thorough: boolean) => {
     set({ running: id });
     try {
@@ -84,7 +86,10 @@ export const useSync = create<SyncState>()((set, get) => {
       for (const { id, automatic, waiting } of get().repositories) {
         if (!automatic || (onlyWaiting && waiting === 0) || get().running) continue;
         // The header shows what failed.
-        await run(id, false).catch(() => undefined);
+        const report = await run(id, false).catch(() => null);
+        const notes = report?.notes.join(" ") ?? "";
+        if (notes && notes !== shown[id]) inform(notes);
+        shown[id] = notes;
       }
     },
     resolve: async (id, resolution) => {
@@ -116,13 +121,29 @@ export const useSync = create<SyncState>()((set, get) => {
 const CHECK_MILLIS = 5 * 60 * 1000;
 const AFTER_CHANGE_MILLIS = 3000;
 
-/** Synchronizes at the start, shortly after each change and every few minutes. */
+/** A folder that is missing is reported once, not every few minutes. */
+let backupFailed = false;
+async function backUp() {
+  try {
+    await api.runBackup(false);
+    backupFailed = false;
+  } catch (error) {
+    if (!backupFailed) reportError(error);
+    backupFailed = true;
+  }
+}
+
+/** Synchronizes at the start, shortly after each change and every few minutes. Also writes backups. */
 export function useAutomaticSync(database: string) {
   useEffect(() => {
     const { load, synchronizeAll } = useSync.getState();
     useSync.setState({ errors: {} });
     void load().then(() => synchronizeAll(false));
-    const interval = setInterval(() => void synchronizeAll(false), CHECK_MILLIS);
+    void backUp();
+    const interval = setInterval(() => {
+      void synchronizeAll(false);
+      void backUp();
+    }, CHECK_MILLIS);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const stop = useLibrary.subscribe((state, previous) => {
       if (state.nodes === previous.nodes || useSync.getState().repositories.length === 0) return;

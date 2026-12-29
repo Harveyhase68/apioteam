@@ -6,6 +6,9 @@ type Handler = (args: Record<string, unknown>) => unknown;
 const emptyLibrary: Record<string, Handler> = {
   repositories: () => [],
   conflicts: () => [],
+  run_backup: () => null,
+  backup: () => null,
+  synced_by: () => null,
   storage: () => ({
     file_size: 1,
     free: 0,

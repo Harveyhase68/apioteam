@@ -23,6 +23,9 @@ pub enum Place {
     /// On this computer or on a network drive.
     Folder {
         path: String,
+        /// A program like OneDrive or Dropbox copies it to other computers.
+        #[serde(default)]
+        copied: bool,
     },
     /// `repository` is `owner/name`.
     Github {
@@ -48,7 +51,7 @@ impl Place {
     fn trimmed(self) -> Self {
         let trim = |text: String| text.trim().to_owned();
         match self {
-            Self::Folder { path } => Self::Folder { path: trim(path) },
+            Self::Folder { path, copied } => Self::Folder { path: trim(path), copied },
             Self::Github { repository, branch } => {
                 // People copy the address from the browser.
                 let repository = trim(repository);
@@ -64,7 +67,7 @@ impl Place {
 
     async fn check(&self, token: String) -> Result<Access> {
         Ok(match self {
-            Self::Folder { path } => {
+            Self::Folder { path, .. } => {
                 if !std::path::Path::new(path).is_absolute() {
                     return Err(ProviderError::NotFound("choose a folder".into()).into());
                 }
@@ -81,7 +84,7 @@ impl Place {
 
     fn provider(&self, token: String) -> Result<Box<dyn StorageProvider>> {
         Ok(match self {
-            Self::Folder { path } => Box::new(FileProvider(FolderStore::new(path.into()))),
+            Self::Folder { path, copied } => Box::new(FileProvider(FolderStore::new(path.into(), *copied))),
             Self::Github { repository, branch } => Box::new(GitHub::new(GITHUB, repository, branch, token)?),
             Self::Gitlab { address, project, branch } => {
                 Box::new(GitLab::new(address, project, branch, token)?)
@@ -324,19 +327,7 @@ pub fn set_share_responses(connection: &Connection, project: Uuid, share: bool) 
 /// Whatever is different on both sides becomes a conflict.
 pub async fn accept(app: &App, id: Uuid) -> Result<()> {
     let _alone = app.synchronizing.lock().await;
-    app.write(move |connection, _| {
-        let id = id.to_string();
-        for table in ["sync_base", "remote_file"] {
-            connection.execute(&format!("DELETE FROM {table} WHERE repository_id = ?1"), [&id])?;
-        }
-        connection.execute(
-            "UPDATE repository SET remote_id = NULL, last_global_revision = 0, last_commit_id = NULL,
-                                   last_version = NULL, pending = NULL WHERE id = ?1",
-            [&id],
-        )?;
-        Ok(())
-    })
-    .await
+    app.write(move |connection, _| state::forget(connection, id)).await
 }
 
 /// `thorough` also looks for changes that were made without this application.

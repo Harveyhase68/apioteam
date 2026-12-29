@@ -19,13 +19,15 @@ data format.
 - Response history without a size limit, kept responses, and an overview of used storage
 - Export to a documented JSON format, as a folder or ZIP file; import with a preview, also of cURL commands and Postman
   collections
-- Synchronization through GitHub, GitLab or a folder, for example on a NAS. Nothing is overwritten silently: if two people
+- Synchronization through GitHub, GitLab or a folder, for example on a NAS or one that OneDrive, Dropbox, Google Drive or
+  iCloud Drive copies. Nothing is overwritten silently: if two people
   change the same item, you compare both versions and choose
+- Daily backups as ZIP files
 - Configurable keyboard shortcuts, light and dark theme
 
 ## Planned
 
-- Synchronization through OneDrive, Dropbox, Google Drive and iCloud Drive
+- Direct access to OneDrive, Dropbox and Google Drive without their desktop programs
 
 Built with Rust, Tauri 2, React 19, TypeScript and SQLite.
 

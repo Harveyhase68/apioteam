@@ -1,6 +1,7 @@
 //! Everything ApiOTeam does that is not user interface. Independent of Tauri.
 
 pub mod app;
+pub mod backup;
 pub mod bodies;
 pub mod db;
 pub mod domain;

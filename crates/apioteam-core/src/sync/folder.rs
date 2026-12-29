@@ -2,6 +2,7 @@
 
 use super::files::{Condition, FileStore, MANIFEST};
 use super::provider::*;
+use super::remote::is_manifest_copy;
 use async_trait::async_trait;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
@@ -11,11 +12,13 @@ use tokio::io::AsyncWriteExt;
 
 pub struct FolderStore {
     root: PathBuf,
+    /// By a program like OneDrive or Dropbox.
+    copied: bool,
 }
 
 impl FolderStore {
-    pub fn new(root: PathBuf) -> Self {
-        Self { root }
+    pub fn new(root: PathBuf, copied: bool) -> Self {
+        Self { root, copied }
     }
 }
 
@@ -60,6 +63,13 @@ fn list(root: &Path) -> Result<Vec<RemoteEntry>> {
         Ok(())
     };
     add(MANIFEST.into())?;
+    for item in fs::read_dir(root)? {
+        if let Ok(name) = item?.file_name().into_string()
+            && is_manifest_copy(&name)
+        {
+            add(name)?;
+        }
+    }
     let mut folders = vec!["projects".to_owned(), "tombstones".to_owned()];
     while let Some(folder) = folders.pop() {
         let items = match fs::read_dir(root.join(&folder)) {
@@ -70,6 +80,10 @@ fn list(root: &Path) -> Result<Vec<RemoteEntry>> {
         for item in items {
             let item = item?;
             let Ok(name) = item.file_name().into_string() else { continue };
+            if name.starts_with('.') && name.ends_with(".icloud") {
+                let text = "some files are not downloaded from iCloud yet";
+                return Err(ProviderError::NotFound(text.into()));
+            }
             let path = format!("{folder}/{name}");
             // Links are ignored; they could point anywhere.
             let kind = item.file_type()?;
@@ -136,7 +150,12 @@ fn write(root: &Path, path: &str, contents: &Contents, condition: &Condition) ->
 #[async_trait]
 impl FileStore for FolderStore {
     fn exclusive(&self) -> bool {
-        true
+        // The lock only reaches other computers later.
+        !self.copied
+    }
+
+    fn copied(&self) -> bool {
+        self.copied
     }
 
     async fn list(&self) -> Result<Vec<RemoteEntry>> {

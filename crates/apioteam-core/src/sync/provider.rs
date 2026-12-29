@@ -18,7 +18,8 @@ impl RepoPath {
         let valid = |part: &str| {
             !part.is_empty()
                 && !part.starts_with('.')
-                && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+                && !part.ends_with([' ', '.'])
+                && !part.contains(|c: char| c.is_control() || r#"\:*?"<>|"#.contains(c))
         };
         path.split('/').all(valid).then_some(Self(path))
     }
@@ -44,6 +45,8 @@ pub struct Guarantees {
     pub atomic: bool,
     /// Never two clients write at the same time.
     pub exclusive: bool,
+    /// Another program copies the files between computers, one by one and in any order.
+    pub copied: bool,
     pub max_file_size: Option<u64>,
 }
 
@@ -164,9 +167,10 @@ mod tests {
 
     #[test]
     fn paths_cannot_leave_the_repository() {
-        for path in ["", "/a", "a/", "a//b", "../a", "a/../b", "a\\b", "C:/a", ".git/config", "a b"] {
+        for path in ["", "/a", "a/", "a//b", "../a", "a/../b", "a\\b", "C:/a", ".git/config", "a ", "a./b"] {
             assert_eq!(RepoPath::new(path), None, "{path}");
         }
         assert!(RepoPath::new("projects/019b/project.json").is_some());
+        assert!(RepoPath::new("requests/019b (Kopie in Übersee).json").is_some());
     }
 }

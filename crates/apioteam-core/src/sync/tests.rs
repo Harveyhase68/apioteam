@@ -102,7 +102,7 @@ async fn places() -> [Shared; 2] {
     let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let host = Arc::new(Mutex::new(Host::default()));
     let address = serve(Arc::clone(&host)).await;
-    let folder = Place::Folder { path: first.path().to_string_lossy().into_owned() };
+    let folder = Place::Folder { path: first.path().to_string_lossy().into_owned(), copied: false };
     let gitlab =
         Place::Gitlab { address: address.clone(), project: "group/name".into(), branch: "main".into() };
     [(folder, first), (gitlab, second)].map(|(place, folder)| Shared {
@@ -317,7 +317,7 @@ async fn projects_can_leave_and_return() {
 #[tokio::test]
 async fn an_older_repository_is_not_trusted() {
     let [shared, _] = places().await;
-    let Place::Folder { path } = &shared.place else { panic!() };
+    let Place::Folder { path, .. } = &shared.place else { panic!() };
     let one = Computer::new(&shared.place).await;
     let [_, _, request] = one.project().await;
     one.sync().await;

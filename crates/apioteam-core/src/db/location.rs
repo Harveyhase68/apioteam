@@ -75,7 +75,11 @@ pub fn synced_by(path: &Path) -> Option<&'static str> {
             Some("OneDrive")
         } else if name == "dropbox" || name.starts_with("dropbox (") {
             Some("Dropbox")
-        } else if name == "google drive" || name == "my drive" || name.starts_with("googledrive-") {
+        } else if name == "google drive"
+            || name == "my drive"
+            || name == "meine ablage"
+            || name.starts_with("googledrive-")
+        {
             Some("Google Drive")
         } else if name == "iclouddrive" || name == "com~apple~clouddocs" {
             Some("iCloud Drive")

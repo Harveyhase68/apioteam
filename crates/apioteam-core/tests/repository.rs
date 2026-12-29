@@ -394,3 +394,38 @@ async fn commands_and_postman_collections_become_requests() {
     let path = a.export(None, ALL).await;
     assert!(!contents(&path).values().any(|bytes| String::from_utf8_lossy(bytes).contains("canary")));
 }
+
+#[tokio::test]
+async fn backups_are_written_when_something_changed() {
+    use apioteam_core::backup::{BackupSettings, backup, run_backup, set_backup};
+    let client = Client::new().await;
+    let sample = client.sample().await;
+    let folder = tempfile::tempdir().unwrap();
+    assert_eq!(run_backup(&client.app, true).await.unwrap(), None);
+    let settings = BackupSettings { folder: folder.path().to_string_lossy().into(), keep: 2 };
+    client.app.write(move |db, _| set_backup(db, Some(settings))).await.unwrap();
+
+    let path = run_backup(&client.app, false).await.unwrap().unwrap();
+    let status = client.app.read(backup).await.unwrap().unwrap();
+    assert!(status.last_backup_at.is_some());
+    // Made a moment ago.
+    client.draft(sample.request, RequestContent { method: "PATCH".into(), ..Default::default() }).await;
+    assert_eq!(run_backup(&client.app, false).await.unwrap(), None);
+    let old =
+        |db: &rusqlite::Transaction<'_>| Ok(db.execute("UPDATE repository SET last_synced_at = 0", [])?);
+    client.app.write(move |db, _| old(db)).await.unwrap();
+    assert!(run_backup(&client.app, false).await.unwrap().is_some());
+    // Old, but nothing changed since.
+    client.app.write(move |db, _| old(db)).await.unwrap();
+    assert_eq!(run_backup(&client.app, false).await.unwrap(), None);
+
+    // Everything comes back on another computer.
+    let other = Client::new().await;
+    other.import(&path, &[]).await.unwrap();
+    let names = |nodes: Vec<TreeNode>| nodes.into_iter().map(|node| node.name).collect::<Vec<_>>();
+    assert_eq!(names(other.tree().await), names(client.tree().await));
+
+    folder.close().unwrap();
+    let result = run_backup(&client.app, true).await;
+    assert!(matches!(result, Err(Error::FolderMissing(_))));
+}

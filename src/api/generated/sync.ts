@@ -34,7 +34,11 @@ public: boolean, };
  */
 export type FieldDifference = { field: string, base: string | null, mine: string | null, theirs: string | null, changed_by: ChangedBy, };
 
-export type Place = { "type": "folder", path: string, } | { "type": "github", repository: string, branch: string, } | { "type": "gitlab", address: string, project: string, branch: string, };
+export type Place = { "type": "folder", path: string, 
+/**
+ * A program like OneDrive or Dropbox copies it to other computers.
+ */
+copied: boolean, } | { "type": "github", repository: string, branch: string, } | { "type": "gitlab", address: string, project: string, branch: string, };
 
 export type Repository = { id: string, name: string, place: Place, 
 /**

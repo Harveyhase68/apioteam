@@ -2,6 +2,7 @@ import type { DatabaseInfo, Theme } from "../../api";
 import { Button } from "../../components/Button";
 import { useApp } from "../../state/app";
 import { useTransfer } from "../../state/transfer";
+import { BackupSection } from "./BackupSection";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { StorageSettings } from "./StorageSettings";
 
@@ -59,6 +60,7 @@ export function SettingsTab({ database }: { database: DatabaseInfo }) {
         </Button>
         <Button onClick={() => void useTransfer.getState().openExport(null)}>Export everything…</Button>
       </div>
+      <BackupSection />
       <StorageSettings />
       <ShortcutSettings />
     </section>

@@ -366,7 +366,7 @@ fn providers(address: &str, token: &str) -> [Box<dyn StorageProvider>; 2] {
 #[tokio::test]
 async fn folders_fulfil_the_contract() {
     let folder = tempfile::tempdir().unwrap();
-    contract(&FileProvider(FolderStore::new(folder.path().into()))).await;
+    contract(&FileProvider(FolderStore::new(folder.path().into(), false))).await;
 }
 
 #[tokio::test]

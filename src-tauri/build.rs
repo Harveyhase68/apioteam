@@ -60,6 +60,10 @@ fn main() {
             "compare_versions",
             "resolve_conflict",
             "computer_name",
+            "backup",
+            "set_backup",
+            "run_backup",
+            "synced_by",
         ]),
     ))
     .expect("the Tauri configuration is invalid");
