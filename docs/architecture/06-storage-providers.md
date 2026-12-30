@@ -44,7 +44,7 @@ All providers must pass the **same contract test suite**, against simulated serv
 | GitHub | Atomic: blobs, tree and commit, then non-forced ref update | Not needed | Documented |
 | GitLab | Atomic: one commit with many actions; every push replaces the manifest, whose `last_commit_id` must match | Not needed | Documented; test the behaviour for *newly created* files |
 | OneDrive | `If-Match`; mismatch returns 412 | Exclusive: create, fail if present | `If-Match` documented; test creation |
-| Dropbox | `update(rev)` without autorename fails on mismatch | Exclusive: `add` with unique content | Vendor SDK docs and forum; test |
+| Dropbox | `update(rev)` with `strict_conflict` fails on mismatch | Exclusive: `add` with `strict_conflict` | Documented; tested against a simulated server, not yet with a real account |
 | Google Drive | Best effort | Best effort | No conditional write found in the v3 documentation |
 | iCloud Drive | Best effort | Best effort | Folder synced by Apple's software; no public API found |
 
@@ -58,6 +58,13 @@ Self-hosted GitLab works through a configurable address. Files larger than 100 M
 files are fetched as one ZIP archive, whose files are verified by their Git hash. Git history keeps old content, so **a deleted object remains
 retrievable there**, and the UI says so. The app does not create repositories, and warns when
 connecting to a public one.
+
+**Dropbox.** Every file is written with the revision that was read, so that the lock is not the only protection. The application has access
+to its own folder only, which Dropbox does not let users share; it therefore connects the computers of one account. The refresh token is
+stored as a secret, and access tokens stay in memory. The lock uses the time that Dropbox sends with every answer, because the clocks of the
+computers can differ. Requests that Dropbox did not accept because it is busy are repeated; anything else is left to the next
+synchronization. The browser returns to `http://localhost:47813/callback`, which is registered at Dropbox. The app key is in the source code:
+it names the application and gives no access. Files are limited to 150 MB.
 
 **Google Drive.** File names are not unique in a folder, so files are tracked by ID. For a lock, the client writes its own lock file, waits,
 lists all lock files, and continues only if its own is the oldest. This narrows the race but cannot exclude it. The scope is

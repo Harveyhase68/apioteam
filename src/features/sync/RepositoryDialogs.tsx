@@ -1,8 +1,9 @@
 import { useEffect, useState, type ComponentProps } from "react";
 import * as api from "../../api";
-import type { Place, Repository } from "../../api";
+import type { Place, Repository, SignInStep } from "../../api";
 import { Button } from "../../components/Button";
 import { Dialog } from "../../components/Dialog";
+import { SignInNotice } from "../../components/SignInNotice";
 import { inform, reportError } from "../../state/notice";
 import { useSync } from "../../state/sync";
 
@@ -10,6 +11,7 @@ type PlaceType = Place["type"];
 const placeNames: Record<PlaceType, string> = {
   github: "GitHub",
   gitlab: "GitLab",
+  dropbox: "Dropbox",
   folder: "Folder or network drive",
 };
 
@@ -28,6 +30,9 @@ function TextField({ label, hint, ...props }: ComponentProps<"input"> & { label:
   );
 }
 
+/** Closing a dialog also stops waiting for the browser. */
+const cancelSignIn = () => void api.cancelRepositorySignIn().catch(reportError);
+
 export function ConnectDialog({ onClose }: { onClose: () => void }) {
   const [type, setType] = useState<PlaceType>("github");
   const [path, setPath] = useState("");
@@ -42,28 +47,37 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
   const [token, setToken] = useState("");
   const [clientName, setClientName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState<SignInStep | null>(null);
+  useEffect(() => cancelSignIn, []);
   useEffect(() => void api.computerName().then(setClientName, reportError), []);
 
   const target = type === "folder" ? path : repository;
+  const usesToken = type === "github" || type === "gitlab";
   const complete =
-    target.trim() !== "" && (type === "folder" || (branch.trim() !== "" && token.trim() !== ""));
-  const place: Place =
-    type === "folder"
-      ? { type, path, copied: isCopied }
-      : type === "github"
-        ? { type, repository, branch }
-        : { type, address, project: repository, branch };
+    type === "dropbox" ||
+    (target.trim() !== "" && (!usesToken || (branch.trim() !== "" && token.trim() !== "")));
+  const place = (): Place => {
+    switch (type) {
+      case "folder":
+        return { type, path, copied: isCopied };
+      case "github":
+        return { type, repository, branch };
+      case "gitlab":
+        return { type, address, project: repository, branch };
+      case "dropbox":
+        return { type, account: "" };
+    }
+  };
 
   const connect = async () => {
     setBusy(true);
-    const name = target.trim().split(/[\\/]/).findLast(Boolean) ?? "Repository";
+    const lastPart = target.trim().split(/[\\/]/).findLast(Boolean);
+    const name = type === "dropbox" ? placeNames.dropbox : (lastPart ?? "Repository");
     const done = await useSync.getState().change(async () => {
-      const { id, public: isPublic } = await api.connectRepository({
-        name,
-        place,
-        token: type === "folder" ? null : token,
-        client_name: clientName,
-      });
+      const { id, public: isPublic } = await api.connectRepository(
+        { name, place: place(), token: usesToken ? token : null, client_name: clientName },
+        setStep,
+      );
       if (isPublic) {
         inform("Connected. This repository is public: everybody can read what you synchronize with it.");
       } else {
@@ -75,6 +89,7 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
         .load()
         .then(() => useSync.getState().synchronize(id));
     });
+    setStep(null);
     if (done) onClose();
     else setBusy(false);
   };
@@ -91,12 +106,12 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button look="primary" disabled={!complete || busy} onClick={() => void connect()}>
-            {busy ? "Connecting…" : "Connect"}
+            {busy ? "Connecting…" : type === "dropbox" ? "Sign in and connect" : "Connect"}
           </Button>
         </>
       }
     >
-      <fieldset className="flex flex-wrap gap-5">
+      <fieldset className="flex flex-wrap gap-x-5 gap-y-2" disabled={busy}>
         <legend className="sr-only">Where</legend>
         {(Object.keys(placeNames) as PlaceType[]).map((value) => (
           <label key={value} className="flex items-center gap-2">
@@ -111,7 +126,20 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
           </label>
         ))}
       </fieldset>
-      {type === "folder" ? (
+      {type === "dropbox" && (
+        <div className="mt-3 flex flex-col gap-2">
+          <p>
+            Your browser opens to sign in. The application only gets access to a folder of its own in your
+            Dropbox, not to your other files.
+          </p>
+          <p className="text-muted">
+            This connects your own computers. Dropbox does not let you share this folder with other people;
+            use GitHub, GitLab or a network drive for a team.
+          </p>
+          {step && <SignInNotice step={step} />}
+        </div>
+      )}
+      {type === "folder" && (
         <>
           <div className="flex items-end gap-2">
             <div className="flex-1">
@@ -137,7 +165,8 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
             </span>
           </label>
         </>
-      ) : (
+      )}
+      {usesToken && (
         <>
           {type === "gitlab" && (
             <TextField label="Server" value={address} onChange={(event) => setAddress(event.target.value)} />
@@ -181,6 +210,18 @@ export function RepositoryDialog({ repository, onClose }: { repository: Reposito
   const [clientName, setClientName] = useState(repository.client_name);
   const [automatic, setAutomatic] = useState(repository.automatic);
   const [token, setToken] = useState("");
+  const [step, setStep] = useState<SignInStep | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => cancelSignIn, []);
+  const signIn = async () => {
+    setBusy(true);
+    const done = await useSync.getState().change(() => api.signInRepository(repository.id, setStep));
+    setBusy(false);
+    setStep(null);
+    if (!done) return;
+    onClose();
+    void useSync.getState().synchronize(repository.id);
+  };
   const save = async () => {
     const settings = { name, client_name: clientName, automatic, token: token || null };
     if (await useSync.getState().change(() => api.updateRepository(repository.id, settings))) onClose();
@@ -205,7 +246,15 @@ export function RepositoryDialog({ repository, onClose }: { repository: Reposito
         value={clientName}
         onChange={(event) => setClientName(event.target.value)}
       />
-      {repository.place.type !== "folder" && (
+      {repository.place.type === "dropbox" && (
+        <div className="mt-3 flex flex-col items-start gap-2">
+          <Button disabled={busy} onClick={() => void signIn()}>
+            Sign in to Dropbox again
+          </Button>
+          {step && <SignInNotice step={step} />}
+        </div>
+      )}
+      {(repository.place.type === "github" || repository.place.type === "gitlab") && (
         <TextField
           label="New access token"
           type="password"

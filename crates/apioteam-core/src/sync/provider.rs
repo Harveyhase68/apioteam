@@ -116,6 +116,8 @@ pub enum CommitOutcome {
 pub enum ProviderError {
     #[error("The access token is missing, wrong or expired. Enter a new one.")]
     Unauthorized,
+    #[error("{0} no longer accepts the sign-in. Open the settings of this repository and sign in again.")]
+    SignedOut(&'static str),
     #[error("Access denied: {0}")]
     Forbidden(String),
     #[error("Not found: {0}")]

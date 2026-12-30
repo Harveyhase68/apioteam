@@ -179,8 +179,7 @@ pub async fn sign_in(
         OAuth2Grant::ClientCredentials => client_credentials(client, &settings).await?,
         OAuth2Grant::AuthorizationCode { authorization_url, redirect_port } => {
             let page = address(authorization_url, "authorization URL")?;
-            let work = authorization_code(client, &settings, page, redirect_port.unwrap_or(0), show);
-            tokio::time::timeout(SIGN_IN_LIMIT, work).await.map_err(|_| expired())??
+            authorization_code(client, &settings, page, redirect_port.unwrap_or(0), show).await?
         }
         OAuth2Grant::DeviceCode { device_authorization_url } => {
             let url = address(device_authorization_url, "device authorization URL")?;
@@ -202,7 +201,7 @@ async fn keep(app: &App, key: String, token: Token) -> Result<String> {
     Ok(access)
 }
 
-enum Failure {
+pub(crate) enum Failure {
     /// An answer as the specification defines it.
     Refused {
         code: String,
@@ -283,7 +282,8 @@ async fn ask(
     })
 }
 
-async fn post<T: serde::de::DeserializeOwned>(
+/// Sends a form to an endpoint of the specification.
+pub(crate) async fn post<T: serde::de::DeserializeOwned>(
     client: &Client,
     url: &Url,
     form: &[(&str, &str)],
@@ -338,30 +338,53 @@ async fn authorization_code(
     port: u16,
     show: impl Fn(SignInStep) + Send,
 ) -> Result<Token> {
+    page.query_pairs_mut().extend_pairs(with_scope(settings, vec![("client_id", settings.client_id)]));
+    let answer = ask_browser(page, "127.0.0.1", port, show).await?;
+    Ok(request(client, settings, &answer.form()).await?)
+}
+
+/// What the browser brought back, and what belongs to it.
+pub(crate) struct BrowserAnswer {
+    code: String,
+    callback: String,
+    verifier: String,
+}
+
+impl BrowserAnswer {
+    /// For the token endpoint. The client ID is still missing.
+    pub(crate) fn form(&self) -> [(&str, &str); 4] {
+        [
+            ("grant_type", "authorization_code"),
+            ("code", &self.code),
+            ("redirect_uri", &self.callback),
+            ("code_verifier", &self.verifier),
+        ]
+    }
+}
+
+/// Lets the user sign in on `page`, which already contains the client ID.
+/// `host` is how the service knows this computer.
+pub(crate) async fn ask_browser(
+    mut page: Url,
+    host: &str,
+    port: u16,
+    show: impl Fn(SignInStep) + Send,
+) -> Result<BrowserAnswer> {
     let listener = TcpListener::bind(("127.0.0.1", port)).await.map_err(|error| {
         Error::InvalidRequest(format!("Port {port} for the answer of the browser is not available: {error}"))
     })?;
-    let callback = format!("http://127.0.0.1:{}/callback", listener.local_addr()?.port());
+    let callback = format!("http://{host}:{}/callback", listener.local_addr()?.port());
     let (state, verifier) = (random_text()?, random_text()?);
-    let challenge = challenge(&verifier);
-    let parameters = vec![
+    page.query_pairs_mut().extend_pairs([
         ("response_type", "code"),
-        ("client_id", settings.client_id),
         ("redirect_uri", &callback),
         ("state", &state),
-        ("code_challenge", &challenge),
+        ("code_challenge", &challenge(&verifier)),
         ("code_challenge_method", "S256"),
-    ];
-    page.query_pairs_mut().extend_pairs(with_scope(settings, parameters));
+    ]);
     show(SignInStep { url: page.into(), code: None });
-    let code = wait_for_callback(&listener, &state).await?;
-    let form = [
-        ("grant_type", "authorization_code"),
-        ("code", &code),
-        ("redirect_uri", &callback),
-        ("code_verifier", &verifier),
-    ];
-    Ok(request(client, settings, &form).await?)
+    let answer = tokio::time::timeout(SIGN_IN_LIMIT, wait_for_callback(&listener, &state)).await;
+    Ok(BrowserAnswer { code: answer.map_err(|_| expired())??, callback, verifier })
 }
 
 /// Waits until the browser returns. Other visitors, or answers that do not

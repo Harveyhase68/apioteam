@@ -37,7 +37,7 @@ impl Computer {
             token: Some("secret".into()),
             client_name: "Computer".into(),
         };
-        connect(&self.app, new).await.unwrap().id
+        connect(&self.app, new, |_| ()).await.unwrap().id
     }
     async fn sync(&self) -> SyncReport {
         synchronize(&self.app, self.repository, true).await.unwrap()
@@ -468,4 +468,79 @@ async fn an_interrupted_move_does_not_bring_back_an_older_version() {
     for computer in [&one, &two] {
         assert_eq!(computer.request(request).await.url, "https://example.com/newer");
     }
+}
+
+#[tokio::test]
+async fn two_computers_share_through_dropbox() {
+    let service = super::dropbox_server::serve().await;
+    let new = || ConnectRepository {
+        name: "Dropbox".into(),
+        place: Place::Dropbox { account: String::new() },
+        token: None,
+        client_name: "Computer".into(),
+    };
+    let browser = || super::dropbox_server::browser(&service);
+    let folder = tempfile::tempdir().unwrap();
+    let folder = Place::Folder { path: folder.path().to_string_lossy().into_owned(), copied: false };
+    // `new` connects something, which is replaced.
+    let mut computers = Vec::new();
+    for _ in 0..2 {
+        let mut computer = Computer::new(&folder).await;
+        disconnect(&computer.app, computer.repository).await.unwrap();
+        computer.repository = connect(&computer.app, new(), browser()).await.unwrap().id;
+        computers.push(computer);
+    }
+    let [one, two] = &computers[..] else { panic!() };
+    let [project, _, request] = one.project().await;
+    one.sync().await;
+    two.sync().await;
+    assert!(two.exists(project).await);
+    two.edit(request, "https://example.com/2").await;
+    two.sync().await;
+    one.sync().await;
+    assert_eq!(one.request(request).await.url, "https://example.com/2");
+
+    // The refresh token is a secret, and the interface never gets it.
+    let config = |db: &Connection| {
+        Ok(db.query_row("SELECT config FROM repository", [], |row| row.get::<_, String>(0))?)
+    };
+    assert_eq!(one.read(config).await, r#"{"type":"dropbox","account":"dbid:me"}"#);
+
+    // The same account cannot be connected twice.
+    assert!(connect(&one.app, new(), browser()).await.is_err());
+
+    // Signing in again only works with the same account.
+    service.lock().unwrap().sign_ins.clear();
+    let error = synchronize(&one.app, one.repository, true).await.unwrap_err();
+    assert_eq!(error.code(), "unauthorized");
+    service.lock().unwrap().account = "dbid:other".into();
+    assert!(sign_in_again(&one.app, one.repository, browser()).await.is_err());
+    assert!(synchronize(&one.app, one.repository, true).await.is_err());
+    service.lock().unwrap().account = "dbid:me".into();
+    sign_in_again(&one.app, one.repository, browser()).await.unwrap();
+    one.sync().await;
+
+    // Disconnecting also ends the sign-in there.
+    service.lock().unwrap().sign_ins.retain(|_, account| account == "dbid:me");
+    assert_eq!(service.lock().unwrap().sign_ins.len(), 1);
+    disconnect(&one.app, one.repository).await.unwrap();
+    assert!(service.lock().unwrap().sign_ins.is_empty());
+    assert!(one.exists(project).await);
+}
+
+#[tokio::test]
+async fn a_sign_in_can_be_cancelled() {
+    let _service = super::dropbox_server::serve().await;
+    let folder = tempfile::tempdir().unwrap();
+    let place = Place::Folder { path: folder.path().to_string_lossy().into_owned(), copied: false };
+    let one = Computer::new(&place).await;
+    let new = ConnectRepository {
+        name: "Dropbox".into(),
+        place: Place::Dropbox { account: String::new() },
+        token: None,
+        client_name: "Computer".into(),
+    };
+    let app = Arc::clone(&one.app);
+    assert!(connect(&one.app, new, move |_| cancel_sign_in(&app)).await.is_err());
+    assert_eq!(one.read(repositories).await.len(), 1);
 }

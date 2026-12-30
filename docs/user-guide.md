@@ -46,6 +46,7 @@ Click **On this computer** at the top right, then **Connect a repository**.
 |---|---|
 | GitHub, GitLab | Teams. Every synchronization is one commit |
 | Network drive | Teams in one office |
+| Dropbox | Your own computers, without the program of Dropbox |
 | Folder that OneDrive, Dropbox, Google Drive or iCloud copies | Your own computers, or people who rarely work at the same time |
 
 **GitHub:** create an empty, private repository. Under *Settings › Developer settings › Fine-grained tokens*, create a token for only this
@@ -53,6 +54,10 @@ repository with read and write access to *Contents*.
 
 **GitLab:** create an empty, private project, and in it an access token with the role *Developer* and the scope `api`. If the branch is
 protected, the role needs permission to push.
+
+**Dropbox:** choose *Sign in and connect* and agree in the browser. ApiOTeam only gets access to the folder `Apps/ApiOTeam`, whose name
+can differ with your language. Dropbox does not let you share this folder with others. Sign in with the same account on your other
+computers. Until Dropbox has approved the application for everybody, only accounts that the maintainer has enabled can sign in.
 
 Then choose which projects to share. Others connect the same repository and receive them. Changes are exchanged after saving and every few
 minutes. `↑` marks what the others do not have yet.

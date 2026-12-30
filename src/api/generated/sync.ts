@@ -19,7 +19,7 @@ export type ConflictReason = "both_modified" | "deleted_remotely" | "deleted_loc
 
 export type ConnectRepository = { name: string, place: Place, 
 /**
- * Stored encrypted. Folders need none.
+ * Stored encrypted. Folders need none, and Dropbox is signed in to in the browser.
  */
 token: string | null, client_name: string, };
 
@@ -38,7 +38,11 @@ export type Place = { "type": "folder", path: string,
 /**
  * A program like OneDrive or Dropbox copies it to other computers.
  */
-copied: boolean, } | { "type": "github", repository: string, branch: string, } | { "type": "gitlab", address: string, project: string, branch: string, };
+copied: boolean, } | { "type": "github", repository: string, branch: string, } | { "type": "gitlab", address: string, project: string, branch: string, } | { "type": "dropbox", 
+/**
+ * Known after signing in.
+ */
+account: string, };
 
 export type Repository = { id: string, name: string, place: Place, 
 /**

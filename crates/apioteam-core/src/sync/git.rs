@@ -2,13 +2,14 @@
 
 use super::files::MANIFEST;
 use super::provider::*;
+use super::web::{Web, attempt, copy, network, safe_address};
 use async_trait::async_trait;
 use aws_lc_rs::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use futures_util::TryStreamExt;
 use reqwest::header::{self, HeaderMap};
-use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, Url};
+use reqwest::{Method, RequestBuilder, Response, StatusCode, Url};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -41,7 +42,7 @@ pub(super) fn blob_id(bytes: &[u8]) -> String {
 }
 
 struct Rest {
-    client: Client,
+    web: Web,
     base: Url,
     token: String,
     headers: HeaderMap,
@@ -60,20 +61,9 @@ struct Reads {
 
 impl Rest {
     fn new(base: &str, token: String, headers: HeaderMap) -> Result<Self> {
-        let unexpected = |error: &dyn std::fmt::Display| ProviderError::Unexpected(error.to_string());
-        let base = Url::parse(base).map_err(|error| unexpected(&error))?;
-        let local = matches!(base.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        if base.scheme() != "https" && !local {
-            return Err(ProviderError::Forbidden("a token is only sent over https".into()));
-        }
-        let client = Client::builder()
-            .user_agent("ApiOTeam")
-            .connect_timeout(Duration::from_secs(20))
-            .read_timeout(Duration::from_secs(60))
-            .build()
-            .map_err(|error| unexpected(&error))?;
+        let (web, base) = (Web::new()?, safe_address(base)?);
         let (reads, downloading) = Default::default();
-        Ok(Self { client, base, token, headers, reads, downloading })
+        Ok(Self { web, base, token, headers, reads, downloading })
     }
 
     /// `path` is made of parts, which are encoded.
@@ -82,7 +72,11 @@ impl Rest {
         if let Ok(mut parts) = url.path_segments_mut() {
             parts.pop_if_empty().extend(path);
         }
-        self.client.request(method, url).bearer_auth(&self.token).headers(self.headers.clone())
+        let request = match method {
+            Method::GET => self.web.reading(method, url),
+            _ => self.web.writing(method, url),
+        };
+        request.bearer_auth(&self.token).headers(self.headers.clone())
     }
 
     fn reads(&self) -> std::sync::MutexGuard<'_, Reads> {
@@ -147,21 +141,6 @@ impl Rest {
     }
 }
 
-#[allow(clippy::needless_pass_by_value)]
-fn network(error: reqwest::Error) -> ProviderError {
-    let mut text = error.to_string();
-    let mut source = std::error::Error::source(&error);
-    while let Some(cause) = source {
-        text = cause.to_string();
-        source = cause.source();
-    }
-    ProviderError::Network(text)
-}
-
-async fn attempt(request: RequestBuilder) -> Result<Response> {
-    request.send().await.map_err(|error| network(error.without_url()))
-}
-
 async fn send(request: RequestBuilder) -> Result<Response> {
     let response = attempt(request).await?;
     if response.status().is_success() { Ok(response) } else { Err(failure(response).await) }
@@ -214,14 +193,6 @@ fn entries(tree: &[Value], id: &str) -> Vec<RemoteEntry> {
     let mut entries: Vec<RemoteEntry> = tree.iter().filter_map(entry).collect();
     entries.sort();
     entries
-}
-
-async fn copy(response: Response, target: Target<'_>) -> Result<()> {
-    let mut stream = response.bytes_stream();
-    while let Some(part) = stream.try_next().await.map_err(network)? {
-        target.write_all(&part).await?;
-    }
-    Ok(())
 }
 
 pub struct GitHub {
@@ -328,10 +299,12 @@ impl StorageProvider for GitHub {
         if let Some(bytes) = self.rest.read_archived(entry, archive).await? {
             return Ok(target.write_all(&bytes).await?);
         }
-        let mut request = self.get(&["git", "blobs", &entry.version.0]).build().map_err(network)?;
+        let request = self.get(&["git", "blobs", &entry.version.0]);
+        let (client, request) = request.build_split();
+        let mut request = request.map_err(network)?;
         let raw = header::HeaderValue::from_static("application/vnd.github.raw+json");
         request.headers_mut().insert(header::ACCEPT, raw);
-        let request = RequestBuilder::from_parts(self.rest.client.clone(), request);
+        let request = RequestBuilder::from_parts(client, request);
         copy(send(request).await?, target).await
     }
 
@@ -493,7 +466,7 @@ impl StorageProvider for GitLab {
             next = match link.and_then(next_page) {
                 // The token only goes to the server it belongs to.
                 Some(url) if url.origin() == self.rest.base.origin() => {
-                    Some(self.rest.client.get(url).bearer_auth(&self.rest.token))
+                    Some(self.rest.web.reading(Method::GET, url).bearer_auth(&self.rest.token))
                 }
                 Some(_) => return Err(ProviderError::Unexpected("a link to another server".into())),
                 None => None,

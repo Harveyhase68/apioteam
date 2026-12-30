@@ -77,6 +77,41 @@ test("connecting asks for a token and shows what is there", async () => {
   });
 });
 
+test("Dropbox is connected by signing in", async () => {
+  let connected: unknown;
+  let finish: (value: unknown) => void = () => undefined;
+  const library = await start({
+    repositories: () => [],
+    computer_name: () => "LAPTOP",
+    connect_repository: (args: Record<string, unknown>) => {
+      connected = args["new"];
+      (args["steps"] as { onmessage: (step: unknown) => void }).onmessage({
+        url: "https://x.test",
+        code: null,
+      });
+      return new Promise((resolve) => (finish = resolve));
+    },
+    cancel_repository_sign_in: () => finish({ id: "team", public: false }),
+    synchronize: () => report,
+  });
+  await click("On this computer");
+  await click("Connect a repository…");
+  const dialog = within(screen.getByRole("dialog"));
+  await userEvent.click(dialog.getByRole("radio", { name: "Dropbox" }));
+  expect(dialog.queryByLabelText(/^Access token/)).toBeNull();
+  await click("Sign in and connect");
+  await dialog.findByText(/Waiting for the browser/);
+  expect(connected).toEqual({
+    name: "Dropbox",
+    place: { type: "dropbox", account: "" },
+    token: null,
+    client_name: "LAPTOP",
+  });
+  // Closing the dialog also stops waiting.
+  await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(library.calls).toContain("cancel_repository_sign_in"));
+});
+
 test("received changes appear, but nothing that was typed is replaced", async () => {
   const open = { get_open_tabs: () => ({ items: ["list"], active: "list" }) };
   let received = false;

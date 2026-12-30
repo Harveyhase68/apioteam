@@ -519,7 +519,8 @@ async fn signing_in_with_the_browser_and_renewing() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let page = page.lock().unwrap().clone();
-        assert!(page.starts_with("https://login.test/authorize?tenant=1&response_type=code&client_id=app"));
+        assert!(page.starts_with("https://login.test/authorize?tenant=1&"));
+        assert!(page.contains("&response_type=code") && page.contains("&client_id=app"));
         assert!(page.contains("code_challenge_method=S256") && page.contains("scope=read+write"));
         let find = |name: &str| {
             let (_, rest) = page.split_once(&format!("{name}=")).unwrap();

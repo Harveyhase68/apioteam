@@ -204,13 +204,16 @@ pub async fn token_status(app: State<'_, AppState>, id: Uuid) -> Result<TokenSta
 /// the interface should show meanwhile.
 #[tauri::command]
 pub async fn sign_in(app: State<'_, AppState>, id: Uuid, steps: Channel<SignInStep>) -> Result<()> {
-    let show = move |step: SignInStep| {
+    Ok(http::sign_in(&app, id, open_and_show(steps)).await?)
+}
+
+fn open_and_show(steps: Channel<SignInStep>) -> impl Fn(SignInStep) + Send {
+    move |step| {
         // The address was checked to be a web page. If no browser opens, the
         // interface still shows it.
         let _ = tauri_plugin_opener::open_url(&step.url, None::<&str>);
         let _ = steps.send(step);
-    };
-    Ok(http::sign_in(&app, id, show).await?)
+    }
 }
 
 #[tauri::command]
@@ -352,8 +355,26 @@ pub fn computer_name() -> String {
 }
 
 #[tauri::command]
-pub async fn connect_repository(app: State<'_, AppState>, new: ConnectRepository) -> Result<Connected> {
-    Ok(sync::connect(&app, new).await?)
+pub async fn connect_repository(
+    app: State<'_, AppState>,
+    new: ConnectRepository,
+    steps: Channel<SignInStep>,
+) -> Result<Connected> {
+    Ok(sync::connect(&app, new, open_and_show(steps)).await?)
+}
+
+#[tauri::command]
+pub async fn sign_in_repository(
+    app: State<'_, AppState>,
+    id: Uuid,
+    steps: Channel<SignInStep>,
+) -> Result<()> {
+    Ok(sync::sign_in_again(&app, id, open_and_show(steps)).await?)
+}
+
+#[tauri::command]
+pub fn cancel_repository_sign_in(app: State<'_, AppState>) {
+    sync::cancel_sign_in(&app);
 }
 
 #[tauri::command]

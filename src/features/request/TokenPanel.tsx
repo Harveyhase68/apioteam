@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import * as api from "../../api";
 import type { Auth, SignInStep, TokenStatus } from "../../api";
 import { Button } from "../../components/Button";
+import { SignInNotice } from "../../components/SignInNotice";
 import { useLibrary } from "../../state/library";
 import { inform, reportError } from "../../state/notice";
 
@@ -41,7 +42,6 @@ export function TokenPanel({ request, auth }: { request: string; auth: Auth }) {
     }
   };
   const forget = () => void api.forgetToken(request).then(refresh).catch(reportError);
-  const copy = (text: string) => void navigator.clipboard.writeText(text).catch(reportError);
 
   let text = "No access token yet.";
   if (status?.available) {
@@ -54,20 +54,7 @@ export function TokenPanel({ request, auth }: { request: string; auth: Auth }) {
 
   return (
     <div className="flex flex-col gap-2 border-t border-line pt-3">
-      {step?.code && (
-        <p>
-          Enter the code <strong className="font-mono text-base select-text">{step.code}</strong> on the page
-          in your browser.
-        </p>
-      )}
-      {step && (
-        <p className="text-muted">
-          Waiting for the browser. If no page opened:{" "}
-          <button type="button" className="underline underline-offset-2" onClick={() => copy(step.url)}>
-            Copy the address
-          </button>
-        </p>
-      )}
+      {step && <SignInNotice step={step} />}
       {!busy && <output>{text}</output>}
       <div className="flex gap-2">
         {busy ? (

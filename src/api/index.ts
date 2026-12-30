@@ -123,11 +123,14 @@ export const protectSecret = (text: string) => invoke<Protected>("protect_secret
 export const revealSecret = (id: string) => invoke<string | null>("reveal_secret", { id });
 export const tokenStatus = (id: string) => invoke<TokenStatus>("token_status", { id });
 export const forgetToken = (id: string) => invoke<void>("forget_token", { id });
-export const signIn = (id: string, onStep: (step: SignInStep) => void) => {
+type OnStep = (step: SignInStep) => void;
+const stepChannel = (onStep: OnStep) => {
   const steps = new Channel<SignInStep>();
   steps.onmessage = onStep;
-  return invoke<void>("sign_in", { id, steps });
+  return steps;
 };
+export const signIn = (id: string, onStep: OnStep) =>
+  invoke<void>("sign_in", { id, steps: stepChannel(onStep) });
 export const sendRequest = (id: string, onProgress: (progress: Progress) => void) => {
   const progress = new Channel<Progress>();
   progress.onmessage = onProgress;
@@ -189,8 +192,12 @@ export const runBackup = (requested: boolean) => invoke<string | null>("run_back
 export const syncedBy = (path: string) => invoke<string | null>("synced_by", { path });
 
 export const computerName = () => invoke<string>("computer_name");
-export const connectRepository = (repository: ConnectRepository) =>
-  invoke<Connected>("connect_repository", { new: repository });
+/** Some services are signed in to in the browser. */
+export const connectRepository = (repository: ConnectRepository, onStep: OnStep) =>
+  invoke<Connected>("connect_repository", { new: repository, steps: stepChannel(onStep) });
+export const signInRepository = (id: string, onStep: OnStep) =>
+  invoke<void>("sign_in_repository", { id, steps: stepChannel(onStep) });
+export const cancelRepositorySignIn = () => invoke<void>("cancel_repository_sign_in");
 export const updateRepository = (id: string, settings: RepositorySettings) =>
   invoke<void>("update_repository", { id, settings });
 export const disconnectRepository = (id: string) => invoke<void>("disconnect_repository", { id });

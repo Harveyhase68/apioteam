@@ -257,7 +257,7 @@ pub async fn serve(host: Arc<Mutex<Host>>) -> String {
     address
 }
 
-async fn receive(socket: &mut TcpStream) -> Option<(String, Vec<u8>)> {
+pub async fn receive(socket: &mut TcpStream) -> Option<(String, Vec<u8>)> {
     let mut data = Vec::new();
     loop {
         if let Some(end) = data.windows(4).position(|part| part == b"\r\n\r\n") {
@@ -279,7 +279,7 @@ fn path(text: &str) -> RepoPath {
     RepoPath::new(text).unwrap()
 }
 
-fn change(based_on: &Listing, put: &[(&str, &[u8])], delete: &[&str], manifest: &str) -> ChangeSet {
+pub fn change(based_on: &Listing, put: &[(&str, &[u8])], delete: &[&str], manifest: &str) -> ChangeSet {
     ChangeSet {
         put: put.iter().map(|(p, bytes)| (path(p), Contents::Bytes(Arc::new(bytes.to_vec())))).collect(),
         delete: delete.iter().map(|p| path(p)).collect(),
@@ -290,7 +290,7 @@ fn change(based_on: &Listing, put: &[(&str, &[u8])], delete: &[&str], manifest: 
     }
 }
 
-async fn contents(provider: &dyn StorageProvider) -> Files {
+pub async fn contents(provider: &dyn StorageProvider) -> Files {
     let mut files = Files::new();
     for entry in provider.list().await.unwrap().entries {
         if entry.path.as_str() == "README.md" {
@@ -304,7 +304,7 @@ async fn contents(provider: &dyn StorageProvider) -> Files {
 }
 
 /// Every provider behaves like this.
-async fn contract(provider: &dyn StorageProvider) {
+pub async fn contract(provider: &dyn StorageProvider) {
     let empty = provider.list().await.unwrap();
     assert_eq!(empty, Listing { version: None, entries: Vec::new() });
     assert_eq!(provider.version().await.unwrap(), None);

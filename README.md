@@ -7,7 +7,7 @@ data format.
 [user guide](docs/user-guide.md).
 
 > **Status: first version.** It is used on Windows. The Linux and macOS packages are built and the tests pass there, but nobody has
-> tried them by hand yet. Synchronization is tested with folders, simulated GitHub and GitLab servers and 100,000 simulated runs; keep a
+> tried them by hand yet. Synchronization is tested with folders, simulated GitHub, GitLab and Dropbox servers and 100,000 simulated runs; keep a
 > backup while it is new. The packages are not signed, so Windows and macOS show a warning.
 
 ## Available
@@ -23,7 +23,7 @@ data format.
 - Response history without a size limit, kept responses, and an overview of used storage
 - Export to a documented JSON format, as a folder or ZIP file; import with a preview, also of cURL commands and Postman
   collections
-- Synchronization through GitHub, GitLab or a folder, for example on a NAS or one that OneDrive, Dropbox, Google Drive or
+- Synchronization through GitHub, GitLab, Dropbox or a folder, for example on a NAS or one that OneDrive, Dropbox, Google Drive or
   iCloud Drive copies. Nothing is overwritten silently: if two people change the same item, you compare both versions and
   choose
 - Daily backups as ZIP files
@@ -31,7 +31,7 @@ data format.
 
 ## Planned
 
-- Direct access to OneDrive, Dropbox and Google Drive without their desktop programs
+- Direct access to OneDrive and Google Drive without their desktop programs
 
 Built with Rust, Tauri 2, React 19, TypeScript and SQLite.
 

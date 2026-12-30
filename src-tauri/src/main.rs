@@ -67,6 +67,8 @@ fn main() {
             commands::import_items,
             commands::repositories,
             commands::connect_repository,
+            commands::sign_in_repository,
+            commands::cancel_repository_sign_in,
             commands::update_repository,
             commands::disconnect_repository,
             commands::synchronize,

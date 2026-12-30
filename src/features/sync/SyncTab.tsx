@@ -11,12 +11,18 @@ import { ConnectDialog, RepositoryDialog } from "./RepositoryDialogs";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-const placeText = (place: Place) =>
-  place.type === "folder"
-    ? place.path
-    : place.type === "github"
-      ? `github.com/${place.repository}, branch ${place.branch}`
-      : `${place.address.replace(/^https?:\/\//, "")}/${place.project}, branch ${place.branch}`;
+const placeText = (place: Place) => {
+  switch (place.type) {
+    case "folder":
+      return place.path;
+    case "github":
+      return `github.com/${place.repository}, branch ${place.branch}`;
+    case "gitlab":
+      return `${place.address.replace(/^https?:\/\//, "")}/${place.project}, branch ${place.branch}`;
+    case "dropbox":
+      return "Dropbox, in the folder of this application";
+  }
+};
 
 const reasons: Record<ConflictReason, string> = {
   both_modified: "Changed here and by someone else",
@@ -124,7 +130,7 @@ export function SyncTab() {
         >
           <p>
             The projects stay here and in the repository, but changes are no longer exchanged. The access
-            token is deleted from this computer.
+            token or sign-in is deleted from this computer.
           </p>
         </Dialog>
       )}

@@ -1,7 +1,7 @@
 //! Sends requests and stores what comes back.
 
 mod auth;
-mod oauth2;
+pub(crate) mod oauth2;
 mod payload;
 mod prepare;
 mod resolve;
@@ -84,7 +84,7 @@ impl Http {
     }
 
     /// Clients are kept, because they hold open connections.
-    fn client(&self, verify_tls: bool) -> Result<Client> {
+    pub(crate) fn client(&self, verify_tls: bool) -> Result<Client> {
         let slot = if verify_tls { &self.checked } else { &self.unchecked };
         if let Some(client) = slot.get() {
             return Ok(client.clone());
@@ -101,14 +101,14 @@ impl Http {
 }
 
 /// Marks a request as running until it is dropped.
-struct Running<'a> {
+pub(crate) struct Running<'a> {
     http: &'a Http,
     request: Uuid,
     stop: watch::Receiver<bool>,
 }
 
 impl<'a> Running<'a> {
-    fn start(http: &'a Http, request: Uuid) -> Result<Self> {
+    pub(crate) fn start(http: &'a Http, request: Uuid) -> Result<Self> {
         let mut running = http.running();
         if running.contains_key(&request) {
             return Err(Error::AlreadySending);
@@ -118,7 +118,7 @@ impl<'a> Running<'a> {
         Ok(Self { http, request, stop })
     }
 
-    async fn stopped(&self) {
+    pub(crate) async fn stopped(&self) {
         let _ = self.stop.clone().wait_for(|stop| *stop).await;
     }
 }

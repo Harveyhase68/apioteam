@@ -92,7 +92,9 @@ impl Error {
             Self::AlreadySending => "already_sending",
             Self::InvalidFile { .. } => "invalid_file",
             Self::FormatTooNew => "format_too_new",
-            Self::Sync(crate::sync::ProviderError::Unauthorized) => "unauthorized",
+            Self::Sync(
+                crate::sync::ProviderError::Unauthorized | crate::sync::ProviderError::SignedOut(_),
+            ) => "unauthorized",
             Self::Sync(_) => "sync",
             Self::RepositoryChanged(_) => "repository_changed",
             Self::Sqlite(_) => "sqlite",

@@ -1,5 +1,6 @@
 //! The repositories that the user connected, and which projects are in them.
 
+use super::dropbox::{self, Dropbox};
 use super::engine;
 use super::files::FileProvider;
 use super::folder::FolderStore;
@@ -8,6 +9,7 @@ use super::provider::{ProviderError, StorageProvider};
 use super::{SyncReport, merge, state};
 use crate::app::App;
 use crate::domain::SecretOrText;
+use crate::http::{Running, SignInStep};
 use crate::{Error, Result, library};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -15,6 +17,8 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 const GITHUB: &str = "https://api.github.com";
+/// Only one sign-in at a time, because the browser returns to a fixed address.
+const SIGN_IN: Uuid = Uuid::nil();
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "sync.ts")]
@@ -37,6 +41,12 @@ pub enum Place {
         project: String,
         branch: String,
     },
+    /// The folder that Dropbox made for this application.
+    Dropbox {
+        /// Known after signing in.
+        #[serde(default)]
+        account: String,
+    },
 }
 
 impl Place {
@@ -45,6 +55,7 @@ impl Place {
             Self::Folder { .. } => "folder",
             Self::Github { .. } => "github",
             Self::Gitlab { .. } => "gitlab",
+            Self::Dropbox { .. } => "dropbox",
         }
     }
 
@@ -62,6 +73,7 @@ impl Place {
             Self::Gitlab { address, project, branch } => {
                 Self::Gitlab { address: trim(address), project: trim(project), branch: trim(branch) }
             }
+            Self::Dropbox { account } => Self::Dropbox { account },
         }
     }
 
@@ -79,6 +91,7 @@ impl Place {
             Self::Gitlab { address, project, branch } => {
                 GitLab::new(address, project, branch, token)?.check().await?
             }
+            Self::Dropbox { .. } => Access::default(),
         })
     }
 
@@ -89,6 +102,7 @@ impl Place {
             Self::Gitlab { address, project, branch } => {
                 Box::new(GitLab::new(address, project, branch, token)?)
             }
+            Self::Dropbox { .. } => Box::new(FileProvider(Dropbox::new(token)?)),
         })
     }
 }
@@ -121,7 +135,7 @@ pub struct SharedProject {
 pub struct ConnectRepository {
     pub name: String,
     pub place: Place,
-    /// Stored encrypted. Folders need none.
+    /// Stored encrypted. Folders need none, and Dropbox is signed in to in the browser.
     pub token: Option<String>,
     pub client_name: String,
 }
@@ -183,13 +197,36 @@ fn protect(app: &App, connection: &Connection, token: Option<String>) -> Result<
     }
 }
 
+/// Waits for the browser until [`cancel_sign_in`].
+async fn sign_in(app: &App, show: impl Fn(SignInStep) + Send) -> Result<dropbox::Account> {
+    let running = Running::start(&app.http, SIGN_IN)?;
+    tokio::select! {
+        account = dropbox::sign_in(&app.http, show) => account,
+        () = running.stopped() => Err(Error::InvalidRequest("The sign-in was cancelled.".into())),
+    }
+}
+
+pub fn cancel_sign_in(app: &App) {
+    app.http.cancel(SIGN_IN);
+}
+
 /// Checks that the place can be reached. Nothing is written there yet.
-pub async fn connect(app: &std::sync::Arc<App>, new: ConnectRepository) -> Result<Connected> {
+/// `show` receives the page to open in the browser, if one is needed.
+pub async fn connect(
+    app: &std::sync::Arc<App>,
+    mut new: ConnectRepository,
+    show: impl Fn(SignInStep) + Send,
+) -> Result<Connected> {
     let name = new.name.trim().to_owned();
     if name.is_empty() {
         return Err(Error::NameMissing);
     }
-    let place = new.place.trimmed();
+    let mut place = new.place.trimmed();
+    if let Place::Dropbox { account } = &mut place {
+        let signed_in = sign_in(app, show).await?;
+        *account = signed_in.id;
+        new.token = Some(signed_in.refresh_token);
+    }
     let token = new.token.clone().unwrap_or_default().trim().to_owned();
     if token.is_empty() && !matches!(place, Place::Folder { .. }) {
         return Err(ProviderError::Unauthorized.into());
@@ -246,15 +283,68 @@ pub async fn update(app: &std::sync::Arc<App>, id: Uuid, settings: RepositorySet
     .await
 }
 
+fn place_and_token(
+    connection: &Connection,
+    vault: &crate::secrets::Vault,
+    id: Uuid,
+) -> Result<(Place, Option<String>)> {
+    let row: Option<(String, Option<String>)> = connection
+        .query_row("SELECT config, credential_id FROM repository WHERE id = ?1", [id.to_string()], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?;
+    let (config, secret) = row.ok_or(Error::NotFound)?;
+    let token = match secret.and_then(|secret| Uuid::parse_str(&secret).ok()) {
+        Some(secret) => vault.reveal(connection, secret)?,
+        None => None,
+    };
+    Ok((serde_json::from_str(&config)?, token))
+}
+
+/// After [`ProviderError::SignedOut`].
+pub async fn sign_in_again(
+    app: &std::sync::Arc<App>,
+    id: Uuid,
+    show: impl Fn(SignInStep) + Send,
+) -> Result<()> {
+    let signed_in = sign_in(app, show).await?;
+    let vault = app.vault();
+    let (place, _) = app.read(move |db| place_and_token(db, &vault, id)).await?;
+    if place != (Place::Dropbox { account: signed_in.id }) {
+        let text = "this is another account than before. Disconnect the repository to use it";
+        return Err(ProviderError::Forbidden(text.into()).into());
+    }
+    let vault = std::sync::Arc::clone(app);
+    app.write(move |connection, _| {
+        let token = protect(&vault, connection, Some(signed_in.refresh_token))?;
+        forget_token(connection, id)?;
+        connection.execute(
+            "UPDATE repository SET credential_id = ?2 WHERE id = ?1",
+            params![id.to_string(), token],
+        )?;
+        Ok(())
+    })
+    .await
+}
+
 /// The items stay here and there; only the connection ends.
 pub async fn disconnect(app: &App, id: Uuid) -> Result<()> {
     let _alone = app.synchronizing.lock().await;
+    let vault = app.vault();
+    // It must be possible to disconnect whatever is wrong with the token.
+    let known = app.read(move |db| place_and_token(db, &vault, id)).await.ok();
     app.write(move |connection, _| {
         forget_token(connection, id)?;
         connection.execute("DELETE FROM repository WHERE id = ?1", [id.to_string()])?;
         Ok(())
     })
-    .await
+    .await?;
+    if let Some((Place::Dropbox { .. }, Some(token))) = known {
+        // Without a connection it stays valid there, but nobody has it anymore.
+        let sign_out = async { Dropbox::new(token)?.sign_out().await };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), sign_out).await;
+    }
+    Ok(())
 }
 
 /// Deletes the token. Nothing else uses it.
@@ -334,24 +424,7 @@ pub async fn accept(app: &App, id: Uuid) -> Result<()> {
 pub async fn synchronize(app: &std::sync::Arc<App>, id: Uuid, thorough: bool) -> Result<SyncReport> {
     let _alone = app.synchronizing.lock().await;
     let vault = app.vault();
-    let (place, token) = app
-        .read(move |connection| {
-            let row: Option<(String, Option<String>)> = connection
-                .query_row(
-                    "SELECT config, credential_id FROM repository WHERE id = ?1",
-                    [id.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let (config, secret) = row.ok_or(Error::NotFound)?;
-            let place: Place = serde_json::from_str(&config)?;
-            let token = match secret.and_then(|secret| Uuid::parse_str(&secret).ok()) {
-                Some(secret) => vault.reveal(connection, secret)?,
-                None => None,
-            };
-            Ok((place, token))
-        })
-        .await?;
+    let (place, token) = app.read(move |db| place_and_token(db, &vault, id)).await?;
     if token.is_none() && !matches!(place, Place::Folder { .. }) {
         return Err(ProviderError::Unauthorized.into());
     }
