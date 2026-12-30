@@ -44,7 +44,7 @@ All providers must pass the **same contract test suite**, against simulated serv
 | GitHub | Atomic: blobs, tree and commit, then non-forced ref update | Not needed | Documented |
 | GitLab | Atomic: one commit with many actions; every push replaces the manifest, whose `last_commit_id` must match | Not needed | Documented; test the behaviour for *newly created* files |
 | OneDrive | `If-Match`; mismatch returns 412 | Exclusive: create, fail if present | `If-Match` documented; test creation |
-| Dropbox | `update(rev)` with `strict_conflict` fails on mismatch | Exclusive: `add` with `strict_conflict` | Documented; tested against a simulated server, not yet with a real account |
+| Dropbox | `update(rev)` with `strict_conflict` fails on mismatch | Exclusive: `add` with `strict_conflict` | Documented; tested against a simulated server, and by hand with a real account |
 | Google Drive | Best effort | Best effort | No conditional write found in the v3 documentation |
 | iCloud Drive | Best effort | Best effort | Folder synced by Apple's software; no public API found |
 

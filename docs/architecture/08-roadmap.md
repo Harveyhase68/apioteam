@@ -77,13 +77,14 @@ through GitHub, including interruption during upload.
 a saved change was lost, all of them after an item moved to another project or in folders that another program copies; each is fixed and has a
 test. The runs with two real computers, a real NAS and real accounts are still to be done.
 
-## Phase 7 – Cloud providers (folders done, Dropbox not yet tried with a real account)
+## Phase 7 – Cloud providers (folders done, Dropbox works)
 
 *Needs D6, and registered OAuth apps.*
 
 1. Folders that OneDrive, Dropbox, Google Drive or iCloud copy – done, see [06](06-storage-providers.md)
 2. Backups into a folder – done
-3. Dropbox through its API – implemented and tested against a simulated server
+3. Dropbox through its API – done: contract suite against a simulated server, and tried by hand with a real account. Dropbox has to
+   approve the application before everybody can sign in
 4. OneDrive through its API, once an app is registered
 5. Google Drive through its API, after the two-account spike
 

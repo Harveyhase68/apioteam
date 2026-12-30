@@ -23,7 +23,7 @@ data format.
 - Response history without a size limit, kept responses, and an overview of used storage
 - Export to a documented JSON format, as a folder or ZIP file; import with a preview, also of cURL commands and Postman
   collections
-- Synchronization through GitHub, GitLab, Dropbox or a folder, for example on a NAS or one that OneDrive, Dropbox, Google Drive or
+- Synchronization through GitHub, GitLab, Dropbox (for now only for accounts that the maintainer enables) or a folder, for example on a NAS or one that OneDrive, Dropbox, Google Drive or
   iCloud Drive copies. Nothing is overwritten silently: if two people change the same item, you compare both versions and
   choose
 - Daily backups as ZIP files
