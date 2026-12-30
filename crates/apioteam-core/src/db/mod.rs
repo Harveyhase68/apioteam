@@ -36,7 +36,7 @@ pub struct Database {
     jobs: Option<mpsc::Sender<Job>>,
     writer: Option<JoinHandle<()>>,
     /// Held for as long as the database is open; released last.
-    _instance_lock: File,
+    instance_lock: File,
 }
 
 impl Database {
@@ -79,7 +79,7 @@ impl Database {
             readers: Arc::default(),
             jobs: Some(jobs),
             writer: Some(writer),
-            _instance_lock: instance_lock,
+            instance_lock,
         })
     }
 
@@ -214,6 +214,8 @@ impl Drop for Database {
         if let Some(writer) = self.writer.take() {
             let _ = writer.join();
         }
+        // Closing the file is not enough while a process that was just started still has it.
+        let _ = self.instance_lock.unlock();
     }
 }
 
@@ -343,6 +345,17 @@ mod tests {
         assert_eq!(db.client_id(), id);
         assert!(!db.recovered());
         assert_eq!(db.check().await.unwrap(), None);
+    }
+
+    #[test]
+    fn a_program_that_is_being_started_does_not_keep_the_lock() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.db");
+        let database = Database::open(&path, IfMissing::Create).unwrap();
+        // For a moment, a new process has everything that its parent has open.
+        let _inherited = database.instance_lock.try_clone().unwrap();
+        drop(database);
+        Database::open(&path, IfMissing::Fail).unwrap();
     }
 
     #[test]
